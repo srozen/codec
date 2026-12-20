@@ -66,17 +66,27 @@ Each agent shows who it is before its tab's title: its maker's logo, exactly as 
 
 The tab's title names the folder too, "claude · codec", since agents often run in several projects at once. Hover the tab for what its agent is doing.
 
-### Claude Code's hooks
+### What it did, step by step (zsh)
 
-Claude Code says exactly what it's doing through its [hooks](https://code.claude.com/docs/en/hooks), once they run Codec's: in Settings › Shell › Coding agents, click **Install Hooks**. Codec adds its own entries to `~/.claude/settings.json`, keeps everything else in it, and leaves a copy of the file as it was beside it, `settings.json.before-codec`. **Remove Hooks** takes out Codec's entries and nothing else. Claude Code may ask you to trust a project folder before it runs any hooks there.
+![The Commands sidebar: claude, with each file it read and edited and each command it ran under it, the last one waiting for permission](images/agent-steps.png)
 
-The hooks run a small script Codec keeps in `~/Library/Application Support/Codec/shell-integration/agent-hook`. Outside Codec it does nothing; in a Codec pane it leaves each event in a folder only that pane reads. It never prints anything and always succeeds, so Claude Code carries on exactly as before. It works whatever your shell is.
+In the [Commands sidebar](commands-sidebar.md), an agent's command has what it did listed under it: each file it read or edited, each command it ran, each search, with a dot for how it went (green, red for a failure, pulsing while it runs, in the call color while it waits for your permission) and how long it took. Click a file it read or edited to open it in the [editor](files-and-editor.md#editor). The newest eight are shown; click the row above them for the rest. They're kept with the command, saved and brought back with the pane, and leave the list while you filter it.
 
-A permission Claude Code asks for counts as waiting for you only once it's gone unanswered for a moment and a half, so the ones your rules allow never flash the tab or call you.
+### Claude Code's and Codex's hooks
+
+Claude Code and Codex say exactly what they're doing through their hooks ([Claude Code's](https://code.claude.com/docs/en/hooks), [Codex's](https://learn.chatgpt.com/docs/hooks)), once they run Codec's: in Settings › Shell › Coding agents, click **Install Hooks** beside each. Codec adds its own entries to `~/.claude/settings.json` or `~/.codex/hooks.json`, keeps everything else in it, and leaves a copy of the file as it was beside it (`settings.json.before-codec`, `hooks.json.before-codec`). **Remove Hooks** takes out Codec's entries and nothing else.
+
+- Claude Code may ask you to trust a project folder before it runs any hooks there.
+- Codex runs new hooks only once you've trusted them: type `/hooks` in Codex after installing them, and trust Codec's. It asks again if they change.
+- Codex says it waits for your permission, but not when it's waited a while, as Claude Code does; and it reports a failed tool call as an ended one.
+
+The hooks run a small script Codec keeps in `~/Library/Application Support/Codec/shell-integration/agent-hook`. Outside Codec it does nothing; in a Codec pane it leaves each event in a folder only that pane reads. It never prints anything and always succeeds, so the agent carries on exactly as before. It works whatever your shell is.
+
+A permission an agent asks for counts as waiting for you only once it's gone unanswered for a moment and a half, so the ones your rules allow never flash the tab or call you.
 
 ### Other agents
 
-Codex, Aider, Gemini, Goose, opencode, Amp, Crush, Qwen Code and Cursor's agent are recognized by name, and so is Claude Code before its hooks are installed. Codec can only guess what they're doing from their output: working while they print, quiet when they stop. The guess is drawn in grey (a badge too; a logo is always drawn as supplied), and never alerts you, since quiet could mean thinking as well as waiting.
+Gemini, Aider, Goose, opencode, Amp, Crush, Qwen Code and Cursor's agent are recognized by name, and so are Claude Code and Codex before their hooks are installed. Name any other in Settings › Shell › Coding agents › Also count as agents (`devin, kiro`). Codec can only guess what these are doing from their output: working while they print, quiet when they stop. The guess is drawn in grey (a badge too; a logo is always drawn as supplied), and never alerts you, since quiet could mean thinking as well as waiting.
 
 Turn all of it off in Settings › Shell › Coding agents.
 

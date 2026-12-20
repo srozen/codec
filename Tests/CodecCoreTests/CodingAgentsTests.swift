@@ -38,7 +38,8 @@ struct AgentEventTests {
         let edit = try #require(AgentEvent(claudeHook: claudeHook("PreToolUse", [
             "tool_name": "Edit", "tool_input": ["file_path": "/code/codec/Sources/CodecUI/Pane.swift", "old_string": "a"],
         ])))
-        #expect(edit.kind == .toolStarted(AgentTool(name: "Edit", kind: .edit, detail: "Pane.swift")))
+        #expect(edit.kind == .toolStarted(AgentTool(name: "Edit", kind: .edit, detail: "Pane.swift",
+                                                    path: "/code/codec/Sources/CodecUI/Pane.swift")))
 
         let bash = try #require(AgentEvent(claudeHook: claudeHook("PreToolUse", [
             "tool_name": "Bash", "tool_input": ["command": "swift build -j 2\nswift test", "description": "Build"],
@@ -49,6 +50,25 @@ struct AgentEventTests {
             "tool_name": "WebFetch", "tool_input": ["url": "https://docs.swift.org/swift-book/", "prompt": "x"],
         ])))
         #expect(fetch.kind == .toolStarted(AgentTool(name: "WebFetch", kind: .web, detail: "docs.swift.org")))
+    }
+
+    /// Codex's hooks get the same fields as Claude Code's; its tools have names of their own.
+    @Test func readsCodexToolCalls() throws {
+        func tool(_ name: String, _ input: [String: Any]) throws -> AgentTool? {
+            let data = claudeHook("PreToolUse", ["tool_name": name, "tool_input": input, "cwd": "/code/api", "model": "gpt-6"])
+            guard case .toolStarted(let tool) = try #require(AgentEvent(claudeHook: data, agent: "codex")).kind else { return nil }
+            return tool
+        }
+        #expect(try tool("Bash", ["command": ["bash", "-lc", "npm test\nnpm run lint"]])
+                == AgentTool(name: "Bash", kind: .command, detail: "npm test"))
+        #expect(try tool("Bash", ["command": ["git", "status"]])?.detail == "git status")
+        let patch = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch"
+        #expect(try tool("apply_patch", ["command": patch])
+                == AgentTool(name: "apply_patch", kind: .edit, detail: "app.ts", path: "/code/api/src/app.ts"))
+        let two = "*** Begin Patch\n*** Add File: a.ts\n+x\n*** Delete File: b.ts\n*** End Patch"
+        let edit = try #require(try tool("apply_patch", ["command": two]))
+        #expect(edit.detail == "a.ts and 1 more")
+        #expect(edit.path == nil)
     }
 
     @Test func toldWhatToolsDo() {
@@ -268,6 +288,24 @@ struct AgentHooksTests {
         #expect(AgentHooks.commands(in: (json["hooks"] as? [String: Any])?["Stop"]) == ["say done", hooks.command()])
     }
 
+    @Test func installsCodexsHooksInItsOwnFile() throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(".codex/hooks.json")
+        #expect(AgentHooks.Agent.codex.file == ".codex/hooks.json")
+        try hooks.install(settings: file, for: .codex)
+        #expect(hooks.state(settings: file, for: .codex) == .installed)
+        // Claude Code's events aren't all there: it's no Claude Code install.
+        #expect(hooks.state(settings: file, for: .claude) == .outdated)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let events = try #require(json["hooks"] as? [String: Any])
+        #expect(Set(events.keys) == Set(AgentHooks.Agent.codex.events))
+        #expect(events["Notification"] == nil)
+        #expect(AgentHooks.commands(in: events["Stop"]) == [hooks.command(agent: "codex")])
+        try hooks.remove(settings: file)
+        #expect(hooks.state(settings: file, for: .codex) == .notInstalled)
+    }
+
     @Test func tellsAnOlderInstallFromNone() throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -330,3 +368,75 @@ struct AgentHooksTests {
         #expect(events.drain().isEmpty)
     }
 }
+
+@Suite("Agent steps")
+struct AgentStepTests {
+    let start = Date(timeIntervalSinceReferenceDate: 5000)
+    let test = AgentTool(name: "Bash", kind: .command, detail: "swift test")
+    let edit = AgentTool(name: "Edit", kind: .edit, detail: "Pane.swift", path: "/code/Sources/Pane.swift")
+
+    @Test func keepsTheAgentsToolCallsWithItsCommand() throws {
+        var timeline = CommandTimeline()
+        // Nothing running: nowhere to keep them.
+        let kept = timeline.recordAgentStep(.toolStarted(edit), at: start)
+        #expect(!kept)
+        timeline.begin(command: "claude", directory: "/code", started: start, block: nil)
+        timeline.recordAgentStep(.toolStarted(edit), at: start + 1)
+        timeline.recordAgentStep(.toolFinished(edit, failed: false), at: start + 3)
+        timeline.recordAgentStep(.toolStarted(test), at: start + 4)
+        timeline.recordAgentStep(.permissionRequested(test), at: start + 4)
+        #expect(timeline.running?.agentSteps?.last?.outcome == .waiting)
+        timeline.recordAgentStep(.toolFinished(test, failed: true), at: start + 30)
+        timeline.recordAgentStep(.toolStarted(test), at: start + 31)
+        // Not tool calls: nothing to keep.
+        let stopped = timeline.recordAgentStep(.stopped, at: start + 32)
+        #expect(!stopped)
+
+        let steps = try #require(timeline.running?.agentSteps)
+        #expect(steps.map(\.outcome) == [.succeeded, .failed, .running])
+        #expect(steps[0].path == "/code/Sources/Pane.swift")
+        #expect(steps[0].duration == 2)
+        #expect(steps[1].duration == 26)
+
+        // The agent ended with a tool still going: it never finished.
+        timeline.finish(exitCode: 0, duration: 40, output: nil)
+        #expect(timeline.entries.last?.agentSteps?.map(\.outcome) == [.succeeded, .failed, .stopped])
+    }
+
+    @Test func keepsTheNewestStepsOnly() {
+        var timeline = CommandTimeline()
+        timeline.begin(command: "claude", directory: "/code", started: start, block: nil)
+        for index in 0..<(CommandTimeline.agentStepLimit + 20) {
+            timeline.recordAgentStep(.toolStarted(AgentTool(name: "Read", kind: .read, detail: "\(index).swift")), at: start)
+        }
+        #expect(timeline.running?.agentSteps?.count == CommandTimeline.agentStepLimit)
+        #expect(timeline.running?.agentSteps?.first?.detail == "20.swift")
+    }
+
+    @Test func savesAndRestoresThem() throws {
+        var timeline = CommandTimeline()
+        timeline.begin(command: "claude", directory: "/code", started: start, block: nil)
+        timeline.recordAgentStep(.toolStarted(edit), at: start)
+        let data = try JSONEncoder().encode(timeline)
+        #expect(try JSONDecoder().decode(CommandTimeline.self, from: data) == timeline)
+        // A timeline saved before agents' steps were kept still reads.
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var entries = try #require(json["entries"] as? [[String: Any]])
+        entries[0]["agentSteps"] = nil
+        json["entries"] = entries
+        let older = try JSONDecoder().decode(CommandTimeline.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(older.entries.first?.agentSteps == nil)
+    }
+
+    @Test @MainActor func countsTheProgramsNamedInSettings() {
+        let preferences = Preferences(defaults: UserDefaults(suiteName: "codec.agents.\(UUID().uuidString)")!)
+        #expect(preferences.isAgent("claude"))
+        #expect(!preferences.isAgent("devin"))
+        preferences.otherAgents = "Devin, kiro  amazon-q"
+        #expect(preferences.isAgent("/usr/local/bin/devin"))
+        #expect(preferences.isAgent("kiro"))
+        #expect(preferences.isAgent("amazon-q"))
+        #expect(!preferences.isAgent("vim"))
+    }
+}
+

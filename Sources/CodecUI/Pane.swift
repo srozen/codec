@@ -1778,6 +1778,12 @@ final class Pane: LocalProcessTerminalViewDelegate {
         var agent = session.agent.flatMap { $0.reported && $0.agent == event.agent ? $0 : nil } ?? AgentActivity(agent: event.agent, since: date)
         let change = agent.apply(event, at: date)
         if agent != session.agent { session.agent = agent }
+        // Each tool call it makes goes under its command in the Commands sidebar.
+        switch event.kind {
+        case .toolStarted, .toolFinished: timeline.recordAgentStep(event.kind, at: date)
+        default: break
+        }
+        if change == .needsYou { recordWaitingStep(of: agent) }
         guard let change else { return }
         if change == .permissionPending {
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionGrace) { [weak self] in
@@ -1791,7 +1797,14 @@ final class Pane: LocalProcessTerminalViewDelegate {
     private func promotePendingPermission() {
         guard !isShutDown, var agent = session.agent, let change = agent.promotePendingPermission() else { return }
         session.agent = agent
+        recordWaitingStep(of: agent)
         alert(change, from: agent)
+    }
+
+    /// The tool call it asks permission for waits, in the Commands sidebar.
+    private func recordWaitingStep(of agent: AgentActivity) {
+        guard case .permission(let tool) = agent.request else { return }
+        timeline.recordAgentStep(.permissionRequested(tool))
     }
 
     private func alert(_ change: AgentActivity.Change, from agent: AgentActivity) {
@@ -1812,7 +1825,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
             return
         }
         let program = session.running.map { CommandNames.program(of: $0.command) } ?? session.processName
-        guard preferences.showAgentStatus, session.exitStatus == nil, CodingAgents.displayName(of: program) != nil else {
+        guard preferences.showAgentStatus, session.exitStatus == nil, preferences.isAgent(program) else {
             if session.agent != nil { session.agent = nil }
             return
         }

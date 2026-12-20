@@ -271,11 +271,19 @@ private struct ShellSettings: View {
             }
             Section {
                 Toggle("Show what coding agents are doing", isOn: $prefs.showAgentStatus)
-                if let agentHooks, prefs.showAgentStatus { ClaudeHooksRow(hooks: agentHooks) }
+                if prefs.showAgentStatus {
+                    if let agentHooks {
+                        AgentHooksRow(hooks: agentHooks, agent: .claude, name: "Claude Code")
+                        AgentHooksRow(hooks: agentHooks, agent: .codex, name: "Codex",
+                                      afterInstalling: "Codex runs them once you trust them: type /hooks in Codex.")
+                    }
+                    TextField("Also count as agents", text: $prefs.otherAgents, prompt: Text("devin, kiro"))
+                        .help("Programs Codec doesn’t know as coding agents, by name, separated by commas")
+                }
             } header: {
                 Text("Coding agents")
             } footer: {
-                Text("A tab running Claude Code, Codex, Aider or another coding agent shows what it’s doing: working, waiting for you (with how long it’s waited), or finished. When one waits for you, or finishes a turn longer than 10 seconds, in a pane you aren’t looking at, Codec alerts you as it does for a bell. Claude Code reports exactly what it’s doing once its hooks are installed: Codec adds its own entries to ~/.claude/settings.json, keeps yours, and leaves a copy of the file as it was beside it. Other agents are guessed from their output, shown in grey, and never alert. Applies to new panes.")
+                Text("A tab running Claude Code, Codex, Aider or another coding agent shows what it’s doing: working, waiting for you (with how long it’s waited), or finished. When one waits for you, or finishes a turn longer than 10 seconds, in a pane you aren’t looking at, Codec alerts you as it does for a bell. Claude Code and Codex report exactly what they’re doing once their hooks are installed: Codec adds its own entries to ~/.claude/settings.json or ~/.codex/hooks.json, keeps yours, and leaves a copy of the file as it was beside it. Other agents (Gemini, Aider, opencode, Goose and more, and any you name above) are guessed from their output, shown in grey, and never alert. Applies to new panes.")
                     .foregroundStyle(.secondary)
             }
             Section {
@@ -409,10 +417,14 @@ private struct UpdateSettings: View {
     }
 }
 
-/// Whether Claude Code runs Codec's hook script, with the button that changes it.
-private struct ClaudeHooksRow: View {
+/// Whether an agent runs Codec's hook script, with the button that changes it.
+private struct AgentHooksRow: View {
     let hooks: AgentHooks
-    var settings = AgentHooks.claudeSettings
+    let agent: AgentHooks.Agent
+    let name: String
+    /// What else it takes once they're installed, if anything.
+    var afterInstalling: String?
+    private var settings: URL { agent.settings }
     @State private var state: AgentHooks.State = .notInstalled
     @State private var failure: String?
 
@@ -422,32 +434,32 @@ private struct ClaudeHooksRow: View {
             case .installed:
                 Button("Remove Hooks") { perform(hooks.remove) }
             case .outdated:
-                Button("Update Hooks") { perform(hooks.install) }
+                Button("Update Hooks") { perform { try hooks.install(settings: $0, for: agent, fileManager: $1) } }
             case .notInstalled:
-                Button("Install Hooks") { perform(hooks.install) }
+                Button("Install Hooks") { perform { try hooks.install(settings: $0, for: agent, fileManager: $1) } }
             case .unreadable:
                 Button("Show Settings File") { NSWorkspace.shared.activateFileViewerSelecting([settings]) }
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Claude Code")
+                Text(name)
                 Text(failure ?? description)
                     .font(.caption)
                     .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
             }
         }
-        .onAppear { state = hooks.state(settings: settings) }
+        .onAppear { state = hooks.state(settings: settings, for: agent) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            state = hooks.state(settings: settings)
+            state = hooks.state(settings: settings, for: agent)
         }
     }
 
     private var description: String {
         switch state {
-        case .installed: "Reports what it’s doing to Codec"
+        case .installed: afterInstalling.map { "Reports what it’s doing to Codec. \($0)" } ?? "Reports what it’s doing to Codec"
         case .outdated: "Its hooks are from an older Codec"
         case .notInstalled: "Doesn’t report to Codec yet: shown from its output"
-        case .unreadable: "~/.claude/settings.json isn’t JSON Codec can read, so it’s left alone"
+        case .unreadable: "~/\(agent.file) isn’t JSON Codec can read, so it’s left alone"
         }
     }
 
@@ -458,6 +470,6 @@ private struct ClaudeHooksRow: View {
         } catch {
             failure = error.localizedDescription
         }
-        state = hooks.state(settings: settings)
+        state = hooks.state(settings: settings, for: agent)
     }
 }

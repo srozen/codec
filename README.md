@@ -69,7 +69,7 @@ Click anywhere in the command you're typing to put the cursor there, drag to sel
 
 <img src="docs/images/agents.png" alt="Coding agents in tabs, each with its logo: Claude waiting for permission to run the tests, with a clock of how long it has waited; Gemini editing a file; Codex finished">
 
-Run `claude` in one tab and get on with something in another: each agent's tab wears its maker's logo. When it stops to ask whether it may run the tests, its tab lights up in the call color with a clock counting how long it's waited, and if you're elsewhere, Codec calls you. While it works, the status bar says what it's doing, "editing CheckoutView.swift"; when it's done, its tab shows a check and what the turn did. Claude Code reports through its hooks, installed from Settings in one click; Codex, Aider and other agents are recognized by name.
+Run `claude` in one tab and get on with something in another: each agent's tab wears its maker's logo. When it stops to ask whether it may run the tests, its tab lights up in the call color with a clock counting how long it's waited, and if you're elsewhere, Codec calls you. While it works, the status bar says what it's doing, "editing CheckoutView.swift"; when it's done, its tab shows a check and what the turn did. In the Commands sidebar, each file it read or edited and each command it ran are listed under it. Claude Code and Codex report through their hooks, installed from Settings in one click; Gemini, Aider and other agents are recognized by name.
 
 → [Tabs and panes › Coding agents](docs/tabs-and-panes.md#coding-agents)
 

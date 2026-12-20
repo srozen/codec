@@ -63,6 +63,7 @@ struct ScreenshotTour {
             ("environment-settings", { try await environmentSettings(env) }),
             ("ports", { try await ports(env, project: project, home: home) }),
             ("agents", { try await agents(env, project: project, home: home) }),
+            ("agent-steps", { try await agentSteps(env, project: project) }),
         ]
         // Only the shots asked for, so a change to one feature doesn't retake every image:
         // `CODEC_SHOT=ports make screenshots`, or several, `CODEC_SHOT=hero,ports`.
@@ -119,6 +120,39 @@ struct ScreenshotTour {
         controller.select(waiting)
         try await settle(seconds: 1.5)
         try await capture(controller.window!, as: "agents")
+    }
+
+    /// What Claude did, step by step, under its command in the Commands sidebar, waiting at the last.
+    private func agentSteps(_ env: TestEnvironment, project: URL) async throws {
+        let (controller, pane) = try await window(env, project: project, size: NSSize(width: 1240, height: 560))
+        defer { close(controller) }
+        controller.toggleCommandTimeline(nil)
+        try await run("git status --short", in: pane)
+        try await settle(seconds: 0.3)
+        pane.terminal.send(txt: "claude\r")
+        try await waitFor { pane.session.running?.command == "claude" }
+        let now = Date()
+        func file(_ name: String) -> String { project.appendingPathComponent("Sources/CodecUI/\(name)").path }
+        let view = AgentTool(name: "Edit", kind: .edit, detail: "CodecTerminalView.swift", path: file("CodecTerminalView.swift"))
+        let steps: [(AgentTool, TimeInterval, TimeInterval?, Bool)] = [
+            (AgentTool(name: "Read", kind: .read, detail: "CodecTerminalView.swift", path: file("CodecTerminalView.swift")), 190, 0.1, false),
+            (AgentTool(name: "Grep", kind: .search, detail: "processSizeChange"), 182, 0.4, false),
+            (AgentTool(name: "Read", kind: .read, detail: "Pane.swift", path: file("Pane.swift")), 170, 0.2, false),
+            (view, 120, 1.1, false),
+            (AgentTool(name: "Bash", kind: .command, detail: "swift build -j 2"), 110, 38, false),
+            (AgentTool(name: "Bash", kind: .command, detail: "swift test --filter DisplayChange"), 70, 21, true),
+            (view, 46, 0.8, false),
+        ]
+        pane.handle(AgentEvent(agent: "claude", kind: .promptSubmitted), at: now - 200)
+        for (tool, ago, took, failed) in steps {
+            pane.handle(AgentEvent(agent: "claude", kind: .toolStarted(tool)), at: now - ago)
+            if let took { pane.handle(AgentEvent(agent: "claude", kind: .toolFinished(tool, failed: failed)), at: now - ago + took) }
+        }
+        let test = AgentTool(name: "Bash", kind: .command, detail: "swift test --filter DisplayChange")
+        pane.handle(AgentEvent(agent: "claude", kind: .toolStarted(test)), at: now - 43)
+        pane.handle(AgentEvent(agent: "claude", kind: .permissionRequested(nil)), at: now - 42)
+        try await settle(seconds: 1.5)
+        try await capture(controller.window!, as: "agent-steps")
     }
 
     /// Swaps `NSWindow.occlusionState` for one that's always visible, or back.

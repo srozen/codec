@@ -91,6 +91,10 @@ Click a command, or select it and press Return: Codec brings its window to the f
 
 Pick **This Pane** to go back to the focused pane's commands.
 
+## A coding agent's steps (zsh)
+
+When the command is a coding agent (`claude`, `codex`), what it did is listed under it: the files it read and edited, the commands it ran, the searches, each with how it went and how long it took, and the one waiting for your permission in the call color. Click a file to open it. See [Tabs and panes › What it did, step by step](tabs-and-panes.md#what-it-did-step-by-step-zsh).
+
 ## Right-click
 
 Go to Command, Show Output, Explain Failure (failed commands), Go to Pane Listening on… (a command that found its [port taken](#port-already-in-use)), Save to Intel…, Copy Command, Copy Output, Select Output, Insert Command, Run Again, Copy Folder Path.

@@ -72,7 +72,7 @@ public struct AgentMark: Equatable, Sendable {
 /// A tool call an agent made or wants to make, reduced to what's worth showing: what kind of thing
 /// it does and what it does it to.
 public struct AgentTool: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
+    public enum Kind: String, Codable, Equatable, Sendable {
         case edit, read, command, search, web, subagent, plan, other
     }
 
@@ -81,11 +81,14 @@ public struct AgentTool: Equatable, Sendable {
     public var kind: Kind
     /// The file's name, the command, the pattern, the address; nil when the tool has none to show.
     public var detail: String?
+    /// The whole path of the file it edits or reads, to open it.
+    public var path: String?
 
-    public init(name: String, kind: Kind, detail: String? = nil) {
+    public init(name: String, kind: Kind, detail: String? = nil, path: String? = nil) {
         self.name = name
         self.kind = kind
         self.detail = detail
+        self.path = path
     }
 
     /// Reads a Claude Code tool call: its name and its `tool_input`.
@@ -99,12 +102,28 @@ public struct AgentTool: Equatable, Sendable {
         case "Edit", "MultiEdit", "Write", "NotebookEdit":
             kind = .edit
             detail = fileName("file_path") ?? fileName("notebook_path")
+            path = string("file_path") ?? string("notebook_path")
         case "Read":
             kind = .read
             detail = fileName("file_path")
-        case "Bash", "BashOutput", "PowerShell":
+            path = string("file_path")
+        case "Bash", "BashOutput", "PowerShell", "write_stdin":
             kind = .command
-            detail = string("command").map(Self.firstLine)
+            // Codex may give a command as its words, with the shell's own in front: ["bash", "-lc", "make"].
+            let words = input["command"] as? [String]
+            let command = words.map { $0.count == 3 && $0[1].hasPrefix("-") && $0[1].contains("c") ? $0[2] : $0.joined(separator: " ") }
+            detail = (command ?? string("command")).map(Self.firstLine)
+        case "apply_patch":
+            // Codex's edits: a patch naming the files it adds, changes or deletes.
+            kind = .edit
+            let files = (string("command") ?? string("input") ?? "").split(separator: "\n").compactMap { line -> String? in
+                for marker in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] where line.hasPrefix(marker) {
+                    return String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+                }
+                return nil
+            }
+            detail = files.first.map { ($0 as NSString).lastPathComponent + (files.count > 1 ? " and \(files.count - 1) more" : "") }
+            path = files.count == 1 ? files[0] : nil
         case "Grep", "Glob", "LS":
             kind = .search
             detail = string("pattern") ?? fileName("path")
@@ -165,6 +184,40 @@ public struct AgentTool: Equatable, Sendable {
     }
 }
 
+/// A tool call an agent made while its command ran, kept with the command: a row under it in the
+/// Commands sidebar, saved and restored with the pane.
+public struct AgentStep: Codable, Equatable, Sendable {
+    public enum Outcome: String, Codable, Sendable {
+        case running, succeeded, failed
+        /// Waiting for the user's permission.
+        case waiting
+        /// The command ended before the tool did.
+        case stopped
+    }
+
+    public var name: String
+    public var kind: AgentTool.Kind
+    public var detail: String?
+    public var path: String?
+    public var started: Date
+    public var duration: TimeInterval?
+    public var outcome: Outcome
+
+    public init(_ tool: AgentTool, started: Date, outcome: Outcome = .running) {
+        name = tool.name
+        kind = tool.kind
+        detail = tool.detail
+        path = tool.path
+        self.started = started
+        self.outcome = outcome
+    }
+
+    public var tool: AgentTool { AgentTool(name: name, kind: kind, detail: detail, path: path) }
+
+    /// The tool's name as people read it: "Edit", "Bash", "github create_issue".
+    public var displayName: String { tool.displayName }
+}
+
 /// One thing an agent's hooks reported.
 public struct AgentEvent: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
@@ -202,15 +255,21 @@ public struct AgentEvent: Equatable, Sendable {
         self.fromSubagent = fromSubagent
     }
 
-    /// Reads what a Claude Code hook was given on stdin. Nil for events that don't change what the
-    /// agent is doing.
+    /// Reads what a hook was given on stdin: Claude Code's, or Codex's, which has the same fields. Nil
+    /// for events that don't change what the agent is doing.
     public init?(claudeHook data: Data, agent: String = "claude") {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let event = json["hook_event_name"] as? String else { return nil }
         self.agent = agent
         fromSubagent = json["agent_id"] != nil
         func tool() -> AgentTool? {
-            (json["tool_name"] as? String).map { AgentTool(claudeTool: $0, input: json["tool_input"] as? [String: Any] ?? [:]) }
+            guard let name = json["tool_name"] as? String else { return nil }
+            var tool = AgentTool(claudeTool: name, input: json["tool_input"] as? [String: Any] ?? [:])
+            // A patch names its files from where the agent works.
+            if let path = tool.path, !path.hasPrefix("/"), let cwd = json["cwd"] as? String {
+                tool.path = (cwd as NSString).appendingPathComponent(path)
+            }
+            return tool
         }
         switch event {
         case "SessionStart":
@@ -511,16 +570,37 @@ public struct AgentHooks: Sendable {
         self.script = script
     }
 
+    /// An agent whose hooks can run the script: its program, the events it reports to Codec, and where
+    /// its hooks are set. Claude Code and Codex share a format: `{"hooks": {event: [{matcher, hooks}]}}`.
+    public struct Agent: Equatable, Sendable {
+        /// Its program, given to the script so the pane knows who's speaking: `claude`.
+        public let program: String
+        public let events: [String]
+        /// The file its hooks are kept in, from the home folder.
+        public let file: String
+
+        /// The hooks file in the user's home folder.
+        public var settings: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(file) }
+
+        public static let claude = Agent(program: "claude", events: [
+            "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure",
+            "Notification", "Stop", "SessionEnd",
+        ], file: ".claude/settings.json")
+
+        /// Codex has no notices (a permission is known from its request alone) and no failure event of
+        /// its own. It runs new hooks only once the user trusts them, with `/hooks` in Codex.
+        public static let codex = Agent(program: "codex", events: [
+            "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SessionEnd",
+        ], file: ".codex/hooks.json")
+    }
+
     /// The events Claude Code reports to Codec.
-    public static let claudeEvents = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse",
-                                      "PostToolUseFailure", "Notification", "Stop", "SessionEnd"]
-    /// Of those, the ones that match on a tool's name.
+    public static var claudeEvents: [String] { Agent.claude.events }
+    /// The ones that match on a tool's name.
     static let toolEvents: Set<String> = ["PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure"]
 
     /// The standard place for Claude Code's own settings.
-    public static var claudeSettings: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
-    }
+    public static var claudeSettings: URL { Agent.claude.settings }
 
     /// The script Claude Code runs for each event, with the event as JSON on stdin and the agent's name
     /// as its argument. Outside Codec (no `CODEC_AGENT_EVENTS`) it does nothing. It never prints and
@@ -562,17 +642,17 @@ public struct AgentHooks: Sendable {
         case unreadable
     }
 
-    public func state(settings: URL) -> State {
+    public func state(settings: URL, for agent: Agent = .claude) -> State {
         guard let data = try? Data(contentsOf: settings) else { return .notInstalled }
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .unreadable }
         let hooks = json["hooks"] as? [String: Any] ?? [:]
         var current = 0, codec = 0
-        for event in Self.claudeEvents {
+        for event in agent.events {
             let commands = Self.commands(in: hooks[event])
-            if commands.contains(command()) { current += 1 }
+            if commands.contains(command(agent: agent.program)) { current += 1 }
             if commands.contains(where: Self.isCodecCommand) { codec += 1 }
         }
-        if current == Self.claudeEvents.count { return .installed }
+        if current == agent.events.count { return .installed }
         return codec > 0 ? .outdated : .notInstalled
     }
 
@@ -587,13 +667,15 @@ public struct AgentHooks: Sendable {
         }
     }
 
-    /// Adds Codec's entries to Claude Code's settings, keeping everything else in them. Leaves a copy
-    /// of the file as it was beside it (`settings.json.before-codec`) when it had none of them yet.
-    public func install(settings: URL, fileManager: FileManager = .default) throws {
-        try update(settings, backingUp: true, fileManager: fileManager) { Self.adding(command(), to: $0) }
+    /// Adds Codec's entries to an agent's hooks, keeping everything else in the file. Leaves a copy of
+    /// the file as it was beside it (`settings.json.before-codec`) when it had none of them yet.
+    public func install(settings: URL, for agent: Agent = .claude, fileManager: FileManager = .default) throws {
+        try update(settings, backingUp: true, fileManager: fileManager) {
+            Self.adding(command(agent: agent.program), to: $0, events: agent.events)
+        }
     }
 
-    /// Takes Codec's entries out of Claude Code's settings, and nothing else.
+    /// Takes Codec's entries out of an agent's hooks, and nothing else.
     public func remove(settings: URL, fileManager: FileManager = .default) throws {
         guard fileManager.fileExists(atPath: settings.path) else { return }
         try update(settings, backingUp: false, fileManager: fileManager, Self.removingCodec)
@@ -617,10 +699,11 @@ public struct AgentHooks: Sendable {
     }
 
     /// The settings with `command` run for each of Codec's events, in place of any Codec command.
-    public static func adding(_ command: String, to settings: [String: Any]) -> [String: Any] {
+    public static func adding(_ command: String, to settings: [String: Any],
+                              events: [String] = Agent.claude.events) -> [String: Any] {
         var settings = removingCodec(settings)
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        for event in claudeEvents {
+        for event in events {
             var groups = hooks[event] as? [Any] ?? []
             var group: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": 10] as [String: Any]]]
             if toolEvents.contains(event) { group["matcher"] = "*" }

@@ -162,6 +162,58 @@ struct AgentStatusTests {
         #expect(await waitUntil { pane.session.agent == nil })
     }
 
+    /// The agent's tool calls, under its command in the Commands sidebar: the newest few, the rest on
+    /// asking; a file it edited opens at a click.
+    @Test func listsItsToolCallsUnderItsCommand() async throws {
+        let env = try TestEnvironment()
+        defer { env.tearDown() }
+        let controller = TerminalWindowController(directory: env.directory.path, environment: env.environment)
+        controller.window?.setContentSize(NSSize(width: 1100, height: 600))
+        defer {
+            controller.model.tabs.flatMap(\.panes).forEach { $0.shutDown() }
+            controller.window?.close()
+        }
+        let pane = try #require(controller.model.selected?.focused)
+        let host = FakeHost()
+        pane.host = host
+        let file = env.directory.appendingPathComponent("Pane.swift")
+        try "struct Pane {}\n".write(to: file, atomically: true, encoding: .utf8)
+        // As shell integration reports it: claude started.
+        pane.timeline.begin(command: "claude", directory: env.directory.path, started: Date(), block: nil, usualDuration: nil)
+        let edit = AgentTool(name: "Edit", kind: .edit, detail: "Pane.swift", path: file.path)
+        let test = AgentTool(name: "Bash", kind: .command, detail: "swift test")
+        pane.handle(AgentEvent(agent: "claude", kind: .promptSubmitted))
+        pane.handle(AgentEvent(agent: "claude", kind: .toolStarted(edit)))
+        pane.handle(AgentEvent(agent: "claude", kind: .toolFinished(edit, failed: false)))
+        pane.handle(AgentEvent(agent: "claude", kind: .toolStarted(test)))
+        pane.handle(AgentEvent(agent: "claude", kind: .permissionRequested(nil)))
+        #expect(pane.timeline.running?.agentSteps?.map(\.outcome) == [.succeeded, .waiting])
+
+        controller.toggleCommandTimeline(nil)
+        controller.window?.layoutIfNeeded()
+        let sidebar = controller.timelineSidebar!
+        sidebar.reload()
+        let entry = try #require(pane.timeline.running)
+        let steps = try #require(entry.agentSteps)
+        #expect(sidebar.rows.suffix(3) == [.entry(entry), .step(steps[0], entryID: entry.id), .step(steps[1], entryID: entry.id)])
+        let row = try #require(sidebar.rows.lastIndex { if case .step = $0 { true } else { false } })
+        let cell = try #require(sidebar.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? TimelineStepCell)
+        #expect(cell.shown == ("Bash", "swift test", "needs you"))
+
+        sidebar.open(steps[0], from: pane)
+        #expect(host.openedFiles == [file])
+
+        // A long session: the newest steps, and one row for the older ones until it's clicked.
+        for index in 0..<10 {
+            let read = AgentTool(name: "Read", kind: .read, detail: "\(index).swift")
+            pane.handle(AgentEvent(agent: "claude", kind: .toolStarted(read)))
+        }
+        sidebar.reload()
+        let earlier = try #require(sidebar.rows.firstIndex { if case .earlierSteps = $0 { true } else { false } })
+        #expect(sidebar.rows[earlier] == .earlierSteps(4, entryID: entry.id))
+        #expect(sidebar.rows.count - earlier - 1 == CommandTimelineSidebar.recentSteps)
+    }
+
     @Test func showsTheMostUrgentAgentOfATab() {
         var working = AgentActivity(agent: "claude", status: .working)
         let needsYou = AgentActivity(agent: "codex", status: .needsYou)

@@ -36,9 +36,13 @@ public struct ShellIntegration: Sendable {
     /// Which virtual environments the user let Codec activate; read by the shell, written by Codec.
     public var venvDecisions: VenvDecisions { VenvDecisions(file: directory.appendingPathComponent("venv-decisions")) }
 
+    /// The script coding agents' hooks run to tell their pane what they're doing, for any shell.
+    public var agentHooks: AgentHooks { AgentHooks(script: directory.appendingPathComponent("agent-hook")) }
+
     /// Writes the scripts, replacing older versions.
     public func install(fileManager: FileManager = .default) throws {
         try fileManager.createDirectory(at: zshDirectory, withIntermediateDirectories: true)
+        try agentHooks.installScript(fileManager: fileManager)
         try Self.zshenv.write(to: zshDirectory.appendingPathComponent(".zshenv"), atomically: true, encoding: .utf8)
         try Self.zshHooks.write(to: zshScript, atomically: true, encoding: .utf8)
         if !fileManager.fileExists(atPath: promptFile.path) {

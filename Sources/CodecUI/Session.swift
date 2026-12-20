@@ -51,6 +51,8 @@ final class Session: ObservableObject {
     @Published var pendingVenv: Toolchain.PythonEnvironment?
     /// The TCP ports the programs started from the pane listen on, lowest first.
     @Published var listeningPorts: [ListeningPort] = []
+    /// What the coding agent running in the pane is doing, when one is.
+    @Published var agent: AgentActivity?
 
     var abbreviatedDirectory: String {
         (directory as NSString).abbreviatingWithTildeInPath
@@ -62,12 +64,20 @@ final class Session: ObservableObject {
         return (directory as NSString).lastPathComponent
     }
 
-    /// Tab title: the running program, or the directory when the shell is idle.
+    /// Tab title: the running program, or the directory when the shell is idle. A coding agent's
+    /// comes with its folder, "claude · codec", since several often run at once in different projects.
     var title: String {
         if exitStatus != nil { return "Exited" }
-        if let running { return CommandNames.program(of: running.command) }
-        if !processName.isEmpty, !CommandNames.isShell(processName) { return processName }
-        return directoryName.isEmpty ? processName : directoryName
+        let program: String
+        if let running {
+            program = CommandNames.program(of: running.command)
+        } else if !processName.isEmpty, !CommandNames.isShell(processName) {
+            program = processName
+        } else {
+            return directoryName.isEmpty ? processName : directoryName
+        }
+        guard let agent, !directoryName.isEmpty else { return program }
+        return "\(CodingAgents.displayName(of: program) == nil ? agent.agent : program) · \(directoryName)"
     }
 
     /// Applies a shell integration report.

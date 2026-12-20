@@ -17,12 +17,15 @@ struct SettingsView: View {
     /// Runs a command in a new terminal tab: nil where there's no app to open one.
     var runCommand: ((String) -> Void)?
     var updates: Updates?
+    /// The script coding agents' hooks run, to install them: nil when it couldn't be installed.
+    var agentHooks: AgentHooks?
 
     var body: some View {
         TabView {
             AppearanceSettings(prefs: preferences)
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
-            ShellSettings(prefs: preferences, history: history, venvDecisions: venvDecisions, runCommand: runCommand)
+            ShellSettings(prefs: preferences, history: history, venvDecisions: venvDecisions, runCommand: runCommand,
+                          agentHooks: agentHooks)
                 .tabItem { Label("Shell", systemImage: "terminal") }
             PromptSettings(prefs: preferences)
                 .tabItem { Label("Prompt", systemImage: "chevron.right.square") }
@@ -39,10 +42,10 @@ struct SettingsView: View {
     @MainActor
     static func makeWindow(preferences: Preferences, sounds: any SoundPlaying, history: HistoryStore? = nil,
                            venvDecisions: VenvDecisions? = nil, runCommand: ((String) -> Void)? = nil,
-                           updates: Updates? = nil) -> NSWindow {
+                           updates: Updates? = nil, agentHooks: AgentHooks? = nil) -> NSWindow {
         let controller = NSHostingController(rootView: SettingsView(preferences: preferences, sounds: sounds, history: history,
                                                                     venvDecisions: venvDecisions, runCommand: runCommand,
-                                                                    updates: updates))
+                                                                    updates: updates, agentHooks: agentHooks))
         controller.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: controller)
         window.title = "Settings"
@@ -172,13 +175,16 @@ private struct ShellSettings: View {
     var history: HistoryStore?
     var venvDecisions: VenvDecisions?
     var runCommand: ((String) -> Void)?
+    var agentHooks: AgentHooks?
     @State private var confirmingClear = false
     /// Checked again whenever a window comes forward, so the offer to install goes once it's done.
     @State private var ezaInstalled = Eza.isInstalled()
     @StateObject private var venvs: VenvDecisionsModel
 
-    init(prefs: Preferences, history: HistoryStore?, venvDecisions: VenvDecisions?, runCommand: ((String) -> Void)?) {
+    init(prefs: Preferences, history: HistoryStore?, venvDecisions: VenvDecisions?, runCommand: ((String) -> Void)?,
+         agentHooks: AgentHooks? = nil) {
         self.prefs = prefs
+        self.agentHooks = agentHooks
         self.history = history
         self.venvDecisions = venvDecisions
         self.runCommand = runCommand
@@ -261,6 +267,15 @@ private struct ShellSettings: View {
                 Text("Apple Intelligence")
             } footer: {
                 Text("Adds Explain to a failed command’s output in the Commands sidebar. The command, its folder, its exit status and the end of its output go to Apple’s on-device model; nothing leaves your Mac.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Show what coding agents are doing", isOn: $prefs.showAgentStatus)
+                if let agentHooks, prefs.showAgentStatus { ClaudeHooksRow(hooks: agentHooks) }
+            } header: {
+                Text("Coding agents")
+            } footer: {
+                Text("A tab running Claude Code, Codex, Aider or another coding agent shows what it’s doing: working, waiting for you (with how long it’s waited), or finished. When one waits for you, or finishes a turn longer than 10 seconds, in a pane you aren’t looking at, Codec alerts you as it does for a bell. Claude Code reports exactly what it’s doing once its hooks are installed: Codec adds its own entries to ~/.claude/settings.json, keeps yours, and leaves a copy of the file as it was beside it. Other agents are guessed from their output, shown in grey, and never alert. Applies to new panes.")
                     .foregroundStyle(.secondary)
             }
             Section {
@@ -391,5 +406,58 @@ private struct UpdateSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Whether Claude Code runs Codec's hook script, with the button that changes it.
+private struct ClaudeHooksRow: View {
+    let hooks: AgentHooks
+    var settings = AgentHooks.claudeSettings
+    @State private var state: AgentHooks.State = .notInstalled
+    @State private var failure: String?
+
+    var body: some View {
+        LabeledContent {
+            switch state {
+            case .installed:
+                Button("Remove Hooks") { perform(hooks.remove) }
+            case .outdated:
+                Button("Update Hooks") { perform(hooks.install) }
+            case .notInstalled:
+                Button("Install Hooks") { perform(hooks.install) }
+            case .unreadable:
+                Button("Show Settings File") { NSWorkspace.shared.activateFileViewerSelecting([settings]) }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Claude Code")
+                Text(failure ?? description)
+                    .font(.caption)
+                    .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+            }
+        }
+        .onAppear { state = hooks.state(settings: settings) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            state = hooks.state(settings: settings)
+        }
+    }
+
+    private var description: String {
+        switch state {
+        case .installed: "Reports what it’s doing to Codec"
+        case .outdated: "Its hooks are from an older Codec"
+        case .notInstalled: "Doesn’t report to Codec yet: shown from its output"
+        case .unreadable: "~/.claude/settings.json isn’t JSON Codec can read, so it’s left alone"
+        }
+    }
+
+    private func perform(_ change: (URL, FileManager) throws -> Void) {
+        do {
+            try change(settings, .default)
+            failure = nil
+        } catch {
+            failure = error.localizedDescription
+        }
+        state = hooks.state(settings: settings)
     }
 }

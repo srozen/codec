@@ -89,13 +89,17 @@ private struct SessionStatus: View {
             }
             ToolchainStatus(session: session, theme: theme, run: run)
             PortsStatus(ports: session.listeningPorts, open: open)
+            // What an agent waiting for you asks is what the bar is for just then: it gets its room first.
             commandStatus
+                .layoutPriority(session.agent.map { $0.status == .needsYou && $0.reported } == true ? 1 : 0)
         }
     }
 
     @ViewBuilder
     private var commandStatus: some View {
-        if let running = session.running {
+        if let agent = session.agent {
+            AgentStatusChip(agent: agent, theme: theme)
+        } else if let running = session.running {
             TimelineView(.periodic(from: running.started, by: 1)) { context in
                 let elapsed = context.date.timeIntervalSince(running.started)
                 if let usual = running.usual {

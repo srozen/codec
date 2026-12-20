@@ -73,6 +73,8 @@ public final class Preferences: ObservableObject {
     @Published public var activateVenvs: Bool { didSet { store(activateVenvs, .activateVenvs) } }
     /// Offers to explain a failed command with Apple Intelligence, on this Mac.
     @Published public var explainFailures: Bool { didSet { store(explainFailures, .explainFailures) } }
+    /// Shows what a coding agent in a pane is doing, from its hooks, and alerts when it needs you.
+    @Published public var showAgentStatus: Bool { didSet { store(showAgentStatus, .showAgentStatus) } }
     /// Looks once a day for a newer Codec.
     @Published public var checkForUpdates: Bool { didSet { store(checkForUpdates, .checkForUpdates) } }
 
@@ -84,7 +86,8 @@ public final class Preferences: ObservableObject {
              codecSounds, paneSounds, soundVolume, optionAsMeta, exitBehavior, shellIntegration, shellPath,
              showSystemStats, prompt, copyOnSelect, suggestCommands, historyKeys, friendlyCompletion, colorFileListings,
              ezaForLs, recordHistory, restoreWindows, restorePaneContents, showUsualDuration, activateVenvs, explainFailures,
-             checkForUpdates, commandSeparators, shadeAlternateCommands, scrollSpeed, foldLongOutput, foldLongOutputLines
+             checkForUpdates, commandSeparators, shadeAlternateCommands, scrollSpeed, foldLongOutput, foldLongOutputLines,
+             showAgentStatus
     }
 
     private static let factoryDefaults: [Key: Any] = [
@@ -122,6 +125,7 @@ public final class Preferences: ObservableObject {
         .showUsualDuration: true,
         .activateVenvs: true,
         .explainFailures: true,
+        .showAgentStatus: true,
         .checkForUpdates: true,
     ]
 
@@ -163,6 +167,7 @@ public final class Preferences: ObservableObject {
         showUsualDuration = defaults.bool(forKey: Key.showUsualDuration.rawValue)
         activateVenvs = defaults.bool(forKey: Key.activateVenvs.rawValue)
         explainFailures = defaults.bool(forKey: Key.explainFailures.rawValue)
+        showAgentStatus = defaults.bool(forKey: Key.showAgentStatus.rawValue)
         checkForUpdates = defaults.bool(forKey: Key.checkForUpdates.rawValue)
         prompt = defaults.data(forKey: Key.prompt.rawValue)
             .flatMap { try? JSONDecoder().decode(PromptConfiguration.self, from: $0) } ?? .default

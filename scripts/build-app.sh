@@ -59,6 +59,9 @@ cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Nerd Fonts' symbols, which the terminal falls back to for icons the chosen font doesn't have.
 mkdir -p "$APP/Contents/Resources/Fonts"
 cp Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
+# The logos of the coding agents whose makers supply one, unaltered (see NOTICE.txt beside them).
+mkdir -p "$APP/Contents/Resources/AgentLogos"
+cp Resources/AgentLogos/* "$APP/Contents/Resources/AgentLogos/"
 # Codec sound files are optional and not in the repository; without them the app synthesizes its cues.
 if compgen -G "Resources/Sounds/*.mp3" >/dev/null; then
   mkdir -p "$APP/Contents/Resources/Sounds"

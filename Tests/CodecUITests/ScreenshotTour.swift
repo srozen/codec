@@ -62,11 +62,63 @@ struct ScreenshotTour {
             ("environment-list", { try await environmentList(env, project: project) }),
             ("environment-settings", { try await environmentSettings(env) }),
             ("ports", { try await ports(env, project: project, home: home) }),
+            ("agents", { try await agents(env, project: project, home: home) }),
         ]
         // Only the shots asked for, so a change to one feature doesn't retake every image:
         // `CODEC_SHOT=ports make screenshots`, or several, `CODEC_SHOT=hero,ports`.
         let only = ProcessInfo.processInfo.environment["CODEC_SHOT"]?.split(separator: ",").map(String.init)
         for shot in shots where only?.contains(shot.name) != false { try await shot.take() }
+    }
+
+    /// Coding agents in three tabs, each with its logo: Claude waiting for permission, in front, with
+    /// how long it's waited; Gemini at work; Codex finished.
+    private func agents(_ env: TestEnvironment, project: URL, home: URL) async throws {
+        let (controller, pane) = try await window(env, project: project, size: NSSize(width: 1180, height: 560))
+        defer { close(controller) }
+        let waiting = try #require(controller.model.selected)
+        let now = Date()
+        func start(_ pane: Pane, _ agent: String = "claude") async throws {
+            try await settle(seconds: 0.3)
+            pane.terminal.send(txt: agent + "\r")
+            try await waitFor { pane.session.running?.command == agent }
+        }
+        func report(_ kinds: [(AgentEvent.Kind, TimeInterval)], to pane: Pane, from agent: String = "claude") {
+            for (kind, ago) in kinds { pane.handle(AgentEvent(agent: agent, kind: kind), at: now - ago) }
+        }
+        let test = AgentTool(name: "Bash", kind: .command, detail: "swift test --filter DisplayChange")
+        func edit(_ file: String) -> AgentTool { AgentTool(name: "Edit", kind: .edit, detail: file) }
+
+        try await start(pane)
+        report([(.promptSubmitted, 190), (.toolStarted(edit("CodecTerminalView.swift")), 120),
+                (.toolFinished(edit("CodecTerminalView.swift"), failed: false), 110), (.toolStarted(test), 43),
+                (.permissionRequested(nil), 42)], to: pane)
+
+        let storefront = home.appendingPathComponent("Developer/storefront").path
+        controller.addTab(directory: storefront)
+        let working = try #require(controller.model.selected?.focused)
+        try await waitFor { working.isAtCommandLine }
+        try await start(working, "gemini")
+        report([(.promptSubmitted, 130), (.toolStarted(edit("CheckoutView.swift")), 2)], to: working, from: "gemini")
+
+        let site = home.appendingPathComponent("Developer/site")
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        controller.addTab(directory: site.path)
+        let done = try #require(controller.model.selected?.focused)
+        try await waitFor { done.isAtCommandLine }
+        try await start(done, "codex")
+        report([(.promptSubmitted, 400), (.toolFinished(edit("index.html"), failed: false), 300),
+                (.toolFinished(edit("styles.css"), failed: false), 200),
+                (.toolFinished(AgentTool(name: "Bash", kind: .command, detail: "npm run build"), failed: false), 100),
+                (.stopped, 60)], to: done, from: "codex")
+
+        controller.addTab(directory: project.path)
+        let shell = try #require(controller.model.selected?.focused)
+        try await waitFor { shell.isAtCommandLine }
+        try await run("git status --short", in: shell)
+
+        controller.select(waiting)
+        try await settle(seconds: 1.5)
+        try await capture(controller.window!, as: "agents")
     }
 
     /// Swaps `NSWindow.occlusionState` for one that's always visible, or back.
@@ -652,6 +704,27 @@ struct ScreenshotTour {
             # A stand-in for mise, active as `mise activate` makes it, with tools only in the storefront.
             path=(~/bin $path)
             _mise_hook() { :; }
+            # A stand-in for a coding agent: what it says it's doing comes from the tour, as its hooks would.
+            claude() {
+              print "Looking at how a pane handles its window moving to another screen."
+              print
+              print "  Read Sources/CodecUI/CodecTerminalView.swift"
+              print "  Read Sources/CodecUI/Pane.swift"
+              print "  Edited Sources/CodecUI/CodecTerminalView.swift"
+              print
+              print "The terminal takes a size queued for its next frame after the window"
+              print "has already shrunk. Checking each size against the frame fixes it."
+              print "Running the tests for it next."
+              sleep 600
+            }
+            gemini() {
+              print "Adding a checkout step for gift cards to the storefront."
+              sleep 600
+            }
+            codex() {
+              print "Rebuilt the landing page: index.html and styles.css, then npm run build."
+              sleep 600
+            }
             make() {
               if [[ $1 == test ]]; then
                 local i

@@ -134,7 +134,8 @@ final class TestEnvironment {
                                      history: HistoryStore(logURL: directory.appendingPathComponent("history.jsonl")),
                                      intelFolder: directory.appendingPathComponent("intel"),
                                      savedPanesFolder: directory.appendingPathComponent("saved-panes"),
-                                     explainer: explainer)
+                                     explainer: explainer,
+                                     agentEventsFolder: directory.appendingPathComponent("agent-events"))
         environment.coordinator = coordinator
     }
 

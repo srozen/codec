@@ -97,6 +97,8 @@ final class AppEnvironment {
     let panes = PaneDirectory()
     /// Explains failed commands; nil where there's nothing to do it with.
     let explainer: (any FailureExplaining)?
+    /// Where each pane gets a folder for its coding agents' events.
+    let agentEventsFolder: URL
     weak var coordinator: (any AppCoordinating)?
     /// Sends once the prompt file has been rewritten, so panes waiting at a prompt can redraw it.
     let promptWritten = PassthroughSubject<Void, Never>()
@@ -105,8 +107,9 @@ final class AppEnvironment {
     init(preferences: Preferences, sounds: any SoundPlaying, notifier: any Notifying,
          systemMonitor: SystemMonitor, shellIntegration: ShellIntegration?, history: HistoryStore = HistoryStore(logURL: nil),
          intelFolder: URL = IntelLibrary.standardPersonalFolder, savedPanesFolder: URL = PaneArchive.standardFolder,
-         explainer: (any FailureExplaining)? = nil) {
+         explainer: (any FailureExplaining)? = nil, agentEventsFolder: URL = AgentEventFolder.standardParent) {
         self.intelFolder = intelFolder
+        self.agentEventsFolder = agentEventsFolder
         self.explainer = explainer
         paneArchive = PaneArchive(folder: savedPanesFolder)
         self.preferences = preferences

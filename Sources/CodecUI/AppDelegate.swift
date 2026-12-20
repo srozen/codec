@@ -232,7 +232,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                                                          SettingsView.Updates(version: "\(updater.current)") { [weak updater] in
                                                              updater?.checkNow()
                                                          }
-                                                     })
+                                                     },
+                                                     agentHooks: environment.shellIntegration?.agentHooks)
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
     }

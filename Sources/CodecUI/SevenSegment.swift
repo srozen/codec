@@ -11,6 +11,8 @@ enum SevenSegment {
     struct Glyph {
         var segments: Set<Character>
         var dot: Bool
+        /// A clock's colon after it, lit or not at all.
+        var colon = false
     }
 
     static let all: Set<Character> = ["a", "b", "c", "d", "e", "f", "g"]
@@ -24,11 +26,13 @@ enum SevenSegment {
         "T": "defg", "U": "bcdef", "Y": "bcdfg",
     ]
 
-    /// Splits text into glyphs, folding each "." onto the digit before it the way real displays do.
+    /// Splits text into glyphs, folding each "." and ":" onto the digit before it the way real displays do.
     static func glyphs(_ text: String) -> [Glyph] {
         var result: [Glyph] = []
         for ch in text.uppercased() {
-            if ch == "." {
+            if ch == ":", !result.isEmpty {
+                result[result.count - 1].colon = true
+            } else if ch == "." {
                 if result.isEmpty || result[result.count - 1].dot {
                     result.append(Glyph(segments: [], dot: true))
                 } else {
@@ -44,10 +48,22 @@ enum SevenSegment {
     static let digitWidth: CGFloat = 0.56
     static let spacing: CGFloat = 0.2
     static let slant: CGFloat = 0.09
+    /// The room a colon takes on top of the usual space between digits.
+    static let colonWidth: CGFloat = 0.24
 
     static func aspectRatio(for text: String) -> CGFloat {
-        let n = CGFloat(max(glyphs(text).count, 1))
-        return n * digitWidth + (n - 1) * spacing + slant
+        let glyphs = glyphs(text)
+        let n = CGFloat(max(glyphs.count, 1))
+        return n * digitWidth + (n - 1) * spacing + slant + CGFloat(glyphs.filter(\.colon).count) * colonWidth
+    }
+
+    /// Where each glyph starts, in heights from the left.
+    static func offsets(of glyphs: [Glyph]) -> [CGFloat] {
+        var x: CGFloat = 0
+        return glyphs.map { glyph in
+            defer { x += digitWidth + spacing + (glyph.colon ? colonWidth : 0) }
+            return x
+        }
     }
 
     /// Paths for one glyph cell of height `h`, keyed by segment name.
@@ -91,6 +107,17 @@ enum SevenSegment {
         ]
     }
 
+    /// Two dots in the gap after a digit, at a third and two thirds of its height.
+    static func colonPath(height h: CGFloat) -> Path {
+        let w = h * digitWidth
+        // A touch larger than a decimal point: at the sizes clocks are drawn, a smaller one disappears.
+        let size = h * 0.17
+        let x = w + (h * (spacing + colonWidth) - size) / 2
+        var path = Path()
+        for y in [h * 0.32, h * 0.68] { path.addRect(CGRect(x: x, y: y - size / 2, width: size, height: size)) }
+        return path
+    }
+
     static func dotPath(height h: CGFloat) -> Path {
         let w = h * digitWidth
         let size = h * 0.13
@@ -112,13 +139,14 @@ struct SevenSegmentDisplay: View {
             let glyphs = SevenSegment.glyphs(text)
             let paths = SevenSegment.segmentPaths(height: h)
             let dot = SevenSegment.dotPath(height: h)
-            let step = h * (SevenSegment.digitWidth + SevenSegment.spacing)
+            let colon = SevenSegment.colonPath(height: h)
+            let offsets = SevenSegment.offsets(of: glyphs)
             let skew = CGAffineTransform(a: 1, b: 0, c: -SevenSegment.slant, d: 1, tx: SevenSegment.slant * h, ty: 0)
 
             var lit = Path()
             var unlit = Path()
             for (i, glyph) in glyphs.enumerated() {
-                let place = skew.concatenating(CGAffineTransform(translationX: CGFloat(i) * step, y: 0))
+                let place = skew.concatenating(CGAffineTransform(translationX: offsets[i] * h, y: 0))
                 for (name, path) in paths {
                     if glyph.segments.contains(name) {
                         lit.addPath(path, transform: place)
@@ -126,7 +154,9 @@ struct SevenSegmentDisplay: View {
                         unlit.addPath(path, transform: place)
                     }
                 }
-                if glyph.dot {
+                if glyph.colon {
+                    lit.addPath(colon, transform: place)
+                } else if glyph.dot {
                     lit.addPath(dot, transform: place)
                 } else {
                     unlit.addPath(dot, transform: place)

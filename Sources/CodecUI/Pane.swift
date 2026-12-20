@@ -59,6 +59,11 @@ final class Pane: LocalProcessTerminalViewDelegate {
     private var oscObservation: TerminalOscObservation?
     private var promptRefresh: AnyCancellable?
     private(set) var isShutDown = false
+    /// Where this pane's coding agents leave what their hooks report.
+    let agentEvents: AgentEventFolder
+    private var agentEventSource: DispatchSourceFileSystemObject?
+    /// When the pane last printed, to guess what an agent without hooks is doing.
+    private var lastOutput = Date.distantPast
     private var fileLinkMonitor: Any?
     private var fileLinkObservers: [NSObjectProtocol] = []
     private var venvObserver: NSObjectProtocol?
@@ -72,6 +77,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
     /// A pane with a shell in `directory`, showing first what it showed last time when there's `contents`.
     init(directory: String?, environment: AppEnvironment, restoring contents: SavedPaneContents? = nil) {
         self.environment = environment
+        agentEvents = AgentEventFolder(url: environment.agentEventsFolder.appendingPathComponent(session.id.uuidString))
         fontSize = CGFloat(environment.preferences.fontSize)
         baseFontSize = fontSize
         view = PaneView(session: session, preferences: environment.preferences)
@@ -206,6 +212,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
         session.directory = directory ?? NSHomeDirectory()
         if let contents { restore(contents) }
         environment.panes.add(self)
+        watchAgentEvents()
         start()
     }
 
@@ -254,7 +261,8 @@ final class Pane: LocalProcessTerminalViewDelegate {
     func shellEnvironment(shell: String) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         for key in ["TERM_SESSION_ID", "ITERM_SESSION_ID", "ITERM_PROFILE", "TMUX", "TMUX_PANE",
-                    "__CFBundleIdentifier", "CODEC_ORIG_ZDOTDIR", "_CODEC_HOOKED", "CODEC_SHELL_INTEGRATION"] {
+                    "__CFBundleIdentifier", "CODEC_ORIG_ZDOTDIR", "_CODEC_HOOKED", "CODEC_SHELL_INTEGRATION",
+                    "CODEC_AGENT_EVENTS"] {
             env.removeValue(forKey: key)
         }
         env["TERM"] = "xterm-256color"
@@ -262,6 +270,8 @@ final class Pane: LocalProcessTerminalViewDelegate {
         env["TERM_PROGRAM"] = "Codec"
         env["TERM_PROGRAM_VERSION"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         env["CODEC_PANE_ID"] = session.id.uuidString
+        // Coding agents' hooks leave what they report here, whatever the shell.
+        if preferences.showAgentStatus { env["CODEC_AGENT_EVENTS"] = agentEvents.url.path }
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         let theme = preferences.theme
         env["CODEC_SELECTION_STYLE"] = "bg=" + theme.selection.hexString
@@ -326,6 +336,9 @@ final class Pane: LocalProcessTerminalViewDelegate {
         fileLinkObservers = []
         if let venvObserver { NotificationCenter.default.removeObserver(venvObserver) }
         venvObserver = nil
+        agentEventSource?.cancel()
+        agentEventSource = nil
+        agentEvents.remove()
         if terminal.process.running { terminal.terminate() }
         environment.notifier.clear(id: session.id.uuidString)
         session.listeningPorts = []
@@ -370,6 +383,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
 
     private func tick() {
         let printed = activity.drain() > 0
+        if printed { lastOutput = Date() }
         if printed, !session.unseenOutput, host?.isInFront(self) == false {
             session.unseenOutput = true
         }
@@ -382,6 +396,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
         if ticks % 4 == 0 {
             pollProcess()
             pollPorts()
+            guessAgentActivity()
         }
         if session.running != nil, timeline.running?.fullScreen == false,
            terminal.terminalInputStateSnapshot()?.isAlternateBuffer == true {
@@ -585,6 +600,8 @@ final class Pane: LocalProcessTerminalViewDelegate {
             refreshCommandSeparators()
         }
         guard case .commandFinished(let exitCode, let duration) = event else { return }
+        // Whatever ran is over, an agent included.
+        if session.agent != nil { session.agent = nil }
         let finished = timeline.running
         let usual = finished?.usualDuration
         timeline.finish(exitCode: exitCode, duration: duration, output: nil)
@@ -1721,6 +1738,90 @@ final class Pane: LocalProcessTerminalViewDelegate {
         if isAtCommandLine { terminal.send(CommandLineEditing.Action.refreshPrompt.sequence) }
     }
 
+    // MARK: - Coding agents
+
+    /// How long a permission an agent asked for waits before it's taken to need the user: a rule or
+    /// another hook answers it sooner than that.
+    static let permissionGrace: TimeInterval = 1.5
+
+    /// Reads the agents' events as soon as their hooks leave them in the pane's folder.
+    private func watchAgentEvents() {
+        do {
+            try agentEvents.create()
+        } catch {
+            return Log.pane.error("Couldn't make the folder for agent events: \(error.localizedDescription, privacy: .public)")
+        }
+        let descriptor = Darwin.open(agentEvents.url.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.readAgentEvents() }
+        }
+        source.setCancelHandler { Darwin.close(descriptor) }
+        source.resume()
+        agentEventSource = source
+    }
+
+    /// Takes in what the pane's agents reported since last time.
+    func readAgentEvents() {
+        let events = agentEvents.drain()
+        guard preferences.showAgentStatus else { return }
+        for event in events { handle(event) }
+    }
+
+    func handle(_ event: AgentEvent, at date: Date = Date()) {
+        if case .sessionEnded = event.kind {
+            session.agent = nil
+            return
+        }
+        // What was guessed from its output gives way to what it says.
+        var agent = session.agent.flatMap { $0.reported && $0.agent == event.agent ? $0 : nil } ?? AgentActivity(agent: event.agent, since: date)
+        let change = agent.apply(event, at: date)
+        if agent != session.agent { session.agent = agent }
+        guard let change else { return }
+        if change == .permissionPending {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.permissionGrace) { [weak self] in
+                MainActor.assumeIsolated { self?.promotePendingPermission() }
+            }
+            return
+        }
+        alert(change, from: agent)
+    }
+
+    private func promotePendingPermission() {
+        guard !isShutDown, var agent = session.agent, let change = agent.promotePendingPermission() else { return }
+        session.agent = agent
+        alert(change, from: agent)
+    }
+
+    private func alert(_ change: AgentActivity.Change, from agent: AgentActivity) {
+        let reaction = preferences.attentionPolicy.reactionToAgent(change, paneInFront: host?.isInFront(self) ?? false)
+        let message = agent.notification(for: change)
+        perform(reaction, title: message.title, body: "\(message.body) · \(session.abbreviatedDirectory)")
+    }
+
+    /// An agent Codec hears nothing from (its hooks aren't installed, or it has none): working while it
+    /// prints, quiet once it stops. Shown dimmer, and never alerted, since quiet can mean anything.
+    private func guessAgentActivity() {
+        if let agent = session.agent, agent.reported {
+            // Without shell integration, nothing says the agent's command ended but the shell being back
+            // in the foreground. Not just after it started, before the foreground was looked at again.
+            if !session.integrated, CommandNames.isShell(session.processName), Date().timeIntervalSince(agent.since) > 3 {
+                session.agent = nil
+            }
+            return
+        }
+        let program = session.running.map { CommandNames.program(of: $0.command) } ?? session.processName
+        guard preferences.showAgentStatus, session.exitStatus == nil, CodingAgents.displayName(of: program) != nil else {
+            if session.agent != nil { session.agent = nil }
+            return
+        }
+        let busy = Date().timeIntervalSince(lastOutput) < 2
+        let status: AgentActivity.Status = busy ? .working : .ready
+        guard session.agent?.status != status || session.agent?.agent != program else { return }
+        session.agent = AgentActivity(agent: program, status: status, reported: false)
+    }
+
     // MARK: - Bell & attention
 
     func handleBell() {
@@ -1746,6 +1847,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
     /// The pane came to the front: clear anything that was waiting for the user.
     func didComeToFront() {
         if session.unseenOutput { session.unseenOutput = false }
+        if session.agent?.status == .finished { session.agent?.acknowledge() }
         guard session.needsAttention else { return }
         session.needsAttention = false
         environment.notifier.clear(id: session.id.uuidString)

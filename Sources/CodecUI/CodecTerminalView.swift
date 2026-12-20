@@ -53,6 +53,22 @@ final class CodecTerminalView: LocalProcessTerminalView {
         super.setFrameSize(newSize)
     }
 
+    /// Gives the terminal the rows and columns its frame holds, and says whether it had others.
+    ///
+    /// Regression: when the window moves to a screen with another pixel density (an external display
+    /// is unplugged), SwiftTerm measures its cells again and puts off a size for its next frame. The
+    /// window shrinks to fit the new screen before that frame is drawn, and the frame then gave the
+    /// terminal the size of the old window back: more rows than the pane shows, the prompt among
+    /// those out of sight, with no way to scroll to it. A pane in another tab got it when its tab was
+    /// next selected.
+    fileprivate func fitTerminalToFrame() -> Bool {
+        // While the window's edge is dragged, every size comes a frame late, and the last one is right.
+        guard !inLiveResize, frame.width >= 1, frame.height >= 1 else { return false }
+        let reported = terminalStateSnapshot().dimensions
+        super.setFrameSize(frame.size)
+        return terminalStateSnapshot().dimensions != reported
+    }
+
     // MARK: Dropping files
 
     private func droppedFiles(_ info: any NSDraggingInfo) -> [URL] {
@@ -196,8 +212,11 @@ private final class BellRelay: TerminalViewDelegate {
         base?.ringBell()
     }
 
+    /// A size the frame doesn't hold is put right before the shell hears of it. Putting it right
+    /// reports the size that fits, through here again, so this one is dropped.
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-        base?.sizeChanged(source: source, newCols: newCols, newRows: newRows)
+        guard let base, !base.fitTerminalToFrame() else { return }
+        base.sizeChanged(source: source, newCols: newCols, newRows: newRows)
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {

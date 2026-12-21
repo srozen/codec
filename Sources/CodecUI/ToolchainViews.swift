@@ -203,11 +203,10 @@ enum VenvAnswer: Equatable {
 /// Asks, at the top of a pane, whether to activate the virtual environment found where its shell is.
 struct VenvBanner: View {
     @ObservedObject var session: Session
-    @ObservedObject var preferences: Preferences
     var decide: (Toolchain.PythonEnvironment, VenvAnswer) -> Void
 
     var body: some View {
-        let theme = preferences.theme
+        let theme = session.theme
         ZStack {
             if let venv = session.pendingVenv {
                 HStack(spacing: 10) {

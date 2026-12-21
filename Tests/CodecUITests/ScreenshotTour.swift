@@ -64,11 +64,80 @@ struct ScreenshotTour {
             ("ports", { try await ports(env, project: project, home: home) }),
             ("agents", { try await agents(env, project: project, home: home) }),
             ("agent-steps", { try await agentSteps(env, project: project) }),
+            ("project-settings", { try await projectSettings(env, project: project) }),
+            ("layouts", { try await layouts(env, project: project) }),
         ]
         // Only the shots asked for, so a change to one feature doesn't retake every image:
         // `CODEC_SHOT=ports make screenshots`, or several, `CODEC_SHOT=hero,ports`.
         let only = ProcessInfo.processInfo.environment["CODEC_SHOT"]?.split(separator: ",").map(String.init)
         for shot in shots where only?.contains(shot.name) != false { try await shot.take() }
+    }
+
+    /// Going into a project with settings of its own: its theme and prompt, and the question about the rest.
+    private func projectSettings(_ env: TestEnvironment, project: URL) async throws {
+        let config = project.appendingPathComponent(".codec/config.yml")
+        try """
+        theme: Amber
+        prompt: [directory, branch, changes, duration, status]
+        env:
+          LOG_LEVEL: debug
+          API_URL: http://localhost:8080
+        startup:
+          - git fetch --all --prune
+        tab_title: codec
+
+        """.write(to: config, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: config) }
+        let (controller, pane) = try await window(env, project: project, size: NSSize(width: 1000, height: 480))
+        defer { close(controller) }
+        try await waitFor { pane.session.pendingProject != nil }
+        // Room for the question above the commands.
+        pane.terminal.send(txt: "\r\r")
+        try await settle(seconds: 0.5)
+        try await run("cat .codec/config.yml", in: pane)
+        try await settle(seconds: 1)
+        try await capture(controller.window!, as: "project-settings")
+    }
+
+    /// A layout open, and the list it came from.
+    private func layouts(_ env: TestEnvironment, project: URL) async throws {
+        let folder = project.appendingPathComponent(".codec/layouts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try """
+        title: dev
+        shares: [0.55, 0.45]
+        panes:
+          - command: git log --oneline -12
+          - split: vertical
+            panes:
+              - directory: docs
+                command: ls
+              - command: git status --short --branch
+
+        """.write(to: folder.appendingPathComponent("dev.yml"), atomically: true, encoding: .utf8)
+        try "title: release\npanes:\n  - command: make test\n  - directory: scripts\n"
+            .write(to: folder.appendingPathComponent("release.yml"), atomically: true, encoding: .utf8)
+        let mine = env.environment.intelFolder.deletingLastPathComponent().appendingPathComponent("layouts")
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: mine) }
+        try "title: two shells\npanes:\n  - directory: .\n  - directory: .\n"
+            .write(to: mine.appendingPathComponent("two-shells.yml"), atomically: true, encoding: .utf8)
+
+        let (controller, _) = try await window(env, project: project, size: NSSize(width: 1240, height: 600))
+        defer { close(controller) }
+        controller.setNavigatorVisible(true, tab: .intel)
+        let dev = try #require(controller.intel.layouts.first { $0.title == "dev" })
+        controller.decide(dev, .always)
+        let tab = try #require(controller.model.selected)
+        try await waitFor { tab.panes.allSatisfy { $0.timeline.entries.last?.isRunning == false && $0.isAtCommandLine } }
+        try await settle(seconds: 1)
+        try await capture(controller.window!, as: "layouts")
+
+        controller.showLayoutSaver(for: tab)
+        try await settle(seconds: 1)
+        try await capture(controller.window!, as: "layout-save")
+        controller.hideCommandPalette()
     }
 
     /// Coding agents in three tabs, each with its logo: Claude waiting for permission, in front, with

@@ -15,6 +15,10 @@ struct IntelActions {
     var openFile: (IntelLibrary.Entry) -> Void = { _ in }
     /// Starts a new script or document, to save in a library's folder.
     var create: (IntelItem.Kind, IntelLibrary.Source, String) -> Void = { _, _, _ in }
+    /// Opens a layout in a new tab.
+    var openLayout: (IntelLibrary.Layout) -> Void = { _ in }
+    /// Opens a file in the editor, as text.
+    var openURL: (URL) -> Void = { _ in }
     var focusTerminal: () -> Void = {}
 }
 
@@ -50,6 +54,20 @@ final class IntelSidebar: NSView {
         /// A folder, and how many items are in it and its subfolders.
         case folder(IntelLibrary.Folder, count: Int)
         case entry(IntelLibrary.Entry)
+        case layoutsSection
+        case layout(IntelLibrary.Layout)
+
+        var layout: IntelLibrary.Layout? {
+            if case .layout(let layout) = self { return layout }
+            return nil
+        }
+
+        var isLayouts: Bool {
+            switch self {
+            case .layoutsSection, .layout: true
+            case .section, .folder, .entry: false
+            }
+        }
 
         var entry: IntelLibrary.Entry? {
             if case .entry(let entry) = self { return entry }
@@ -66,6 +84,8 @@ final class IntelSidebar: NSView {
             case .section(let source, _): "section:\(source)"
             case .folder(let folder, _): "folder:\(folder.id)"
             case .entry(let entry): "entry:\(entry.id)"
+            case .layoutsSection: "section:layouts"
+            case .layout(let layout): "layout:\(layout.id)"
             }
         }
 
@@ -75,6 +95,8 @@ final class IntelSidebar: NSView {
             case .section(let source, _): (source, "")
             case .folder(let folder, _): (folder.source, folder.path)
             case .entry(let entry): (entry.source, entry.folder)
+            case .layoutsSection: (.personal, "")
+            case .layout(let layout): (layout.source, "")
             }
         }
     }
@@ -232,6 +254,8 @@ final class IntelSidebar: NSView {
         let entries = library.entries(matching: query)
         let searching = !query.isEmpty
         var rows: [Row] = []
+        let layouts = library.layouts(matching: query)
+        if !layouts.isEmpty { rows += [.layoutsSection] + layouts.map(Row.layout) }
         for source in [IntelLibrary.Source.project, .personal] {
             let items = entries.filter { $0.source == source }
             var folders = library.folders(in: source)
@@ -262,7 +286,7 @@ final class IntelSidebar: NSView {
 
     /// Puts the keyboard on the list, on its first item.
     func focusList() {
-        if table.selectedRow < 0, let first = rows.firstIndex(where: { $0.entry != nil }) {
+        if table.selectedRow < 0, let first = rows.firstIndex(where: { $0.entry != nil || $0.layout != nil }) {
             table.selectRowIndexes([first], byExtendingSelection: false)
         }
         window?.makeFirstResponder(table)
@@ -279,12 +303,15 @@ final class IntelSidebar: NSView {
         switch rows[table.clickedRow] {
         case .entry(let entry): activate(entry)
         case .folder(let folder, _): toggle(folder)
-        case .section: break
+        case .layout(let layout): actions.openLayout(layout)
+        case .section, .layoutsSection: break
         }
     }
 
     private func activateSelection() {
-        if let entry = selectedEntry { activate(entry) } else if let folder = selectedFolder { toggle(folder) }
+        if rows.indices.contains(table.selectedRow), let layout = rows[table.selectedRow].layout {
+            actions.openLayout(layout)
+        } else if let entry = selectedEntry { activate(entry) } else if let folder = selectedFolder { toggle(folder) }
     }
 
     // MARK: Folders
@@ -381,7 +408,7 @@ final class IntelSidebar: NSView {
                 collapsed.remove(folder.id)
                 collapsed.insert(moved.id)
             }
-        case .section:
+        case .section, .layoutsSection, .layout:
             return
         }
         showFolder(path, in: source)
@@ -434,6 +461,14 @@ extension IntelSidebar: NSTableViewDataSource, NSTableViewDelegate {
             let cell = tableView.makeView(withIdentifier: IntelSectionCell.identifier, owner: nil) as? IntelSectionCell ?? IntelSectionCell()
             cell.show(title)
             return cell
+        case .layoutsSection:
+            let cell = tableView.makeView(withIdentifier: IntelSectionCell.identifier, owner: nil) as? IntelSectionCell ?? IntelSectionCell()
+            cell.show("Layouts")
+            return cell
+        case .layout(let layout):
+            let cell = tableView.makeView(withIdentifier: IntelCell.identifier, owner: nil) as? IntelCell ?? IntelCell()
+            cell.show(layout, theme: theme)
+            return cell
         case .folder(let folder, let count):
             let cell = tableView.makeView(withIdentifier: IntelFolderCell.identifier, owner: nil) as? IntelFolderCell ?? IntelFolderCell()
             cell.show(folder, count: count, expanded: !query.isEmpty || isExpanded(folder), theme: theme)
@@ -447,15 +482,18 @@ extension IntelSidebar: NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         switch rows[row] {
-        case .section: 24
+        case .section, .layoutsSection: 24
+        case .layout: 40
         case .folder: 24
         case .entry(let entry): entry.item.description.isEmpty ? 26 : 40
         }
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        if case .section = rows[row] { return false }
-        return true
+        switch rows[row] {
+        case .section, .layoutsSection: false
+        case .folder, .entry, .layout: true
+        }
     }
 
     // MARK: Dragging into folders
@@ -463,7 +501,7 @@ extension IntelSidebar: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
         let url: URL?
         switch rows[row] {
-        case .section: return nil
+        case .section, .layoutsSection, .layout: return nil
         case .folder(let folder, _): url = library.url(ofFolder: folder.path, in: folder.source)
         case .entry(let entry): url = entry.url
         }
@@ -486,13 +524,15 @@ extension IntelSidebar: NSTableViewDataSource, NSTableViewDelegate {
         guard !rows.isEmpty else { return nil }
         let row = min(row, rows.count - 1)
         // On a folder or a section, into it; above a folder, or on or above an item, into what holds it.
+        // Layouts have no folders to drop into.
+        if rows[row].isLayouts { return nil }
         if operation == .on, rows[row].entry == nil { return row }
         let place: (source: IntelLibrary.Source, folder: String)
         if operation == .above, row == rows.count - 1, rows[row].entry == nil, rows.count > 1 {
             place = rows[row].place
         } else if let folder = rows[row].folder {
             place = (folder.source, folder.parent)
-        } else if case .section = rows[row], row > 0 {
+        } else if case .section = rows[row], row > 0, !rows[row - 1].isLayouts {
             // Above a section: the end of the one before.
             place = rows[row - 1].place
         } else {
@@ -502,7 +542,7 @@ extension IntelSidebar: NSTableViewDataSource, NSTableViewDelegate {
             switch candidate {
             case .section(let source, _): place.folder.isEmpty && source == place.source
             case .folder(let folder, _): folder.source == place.source && folder.path == place.folder
-            case .entry: false
+            case .entry, .layoutsSection, .layout: false
             }
         }
     }
@@ -513,7 +553,7 @@ extension IntelSidebar: NSTableViewDataSource, NSTableViewDelegate {
         case .entry(let entry): return entry.source != place.source || entry.folder != place.folder
         case .folder(let folder, _):
             return !folder.contains(place.source, place.folder) && (folder.source != place.source || folder.parent != place.folder)
-        case .section: return false
+        case .section, .layoutsSection, .layout: return false
         }
     }
 
@@ -579,6 +619,8 @@ extension IntelSidebar: NSMenuDelegate {
         case .entry(let entry): contextMenuItems(for: entry).forEach(menu.addItem)
         case .folder(let folder, _): contextMenuItems(for: folder).forEach(menu.addItem)
         case .section(let source, _): contextMenuItems(forTopOf: source).forEach(menu.addItem)
+        case .layout(let layout): contextMenuItems(for: layout).forEach(menu.addItem)
+        case .layoutsSection: break
         case nil: break
         }
     }
@@ -633,6 +675,22 @@ extension IntelSidebar: NSMenuDelegate {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         })
         return items
+    }
+
+    func contextMenuItems(for layout: IntelLibrary.Layout) -> [NSMenuItem] {
+        [
+            ClosureMenuItem("Open in New Tab", image: "rectangle.split.2x1", enabled: layout.layout != nil) { [weak self] in
+                self?.actions.openLayout(layout)
+            },
+            ClosureMenuItem("Open File", image: "doc.text") { [weak self] in self?.actions.openURL(layout.url) },
+            .separator(),
+            ClosureMenuItem("Reveal in Finder", image: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([layout.url])
+            },
+            ClosureMenuItem("Move to Trash", image: "trash") { [weak self] in
+                do { try self?.library.trash(layout) } catch { self?.show(error) }
+            },
+        ]
     }
 
     func contextMenuItems(for entry: IntelLibrary.Entry) -> [NSMenuItem] {
@@ -850,6 +908,20 @@ final class IntelCell: NSTableCellView {
         titleCenter.isActive = !hasDetail
         toolTip = script ? entry.item.command : entry.item.description
         setAccessibilityLabel("\(entry.item.title), \(script ? "script" : "document")")
+    }
+
+    func show(_ layout: IntelLibrary.Layout, theme: CodecTheme) {
+        let broken = layout.layout == nil
+        icon.image = NSImage(systemSymbolName: broken ? "exclamationmark.triangle" : "rectangle.split.2x1", accessibilityDescription: "Layout")
+        icon.contentTintColor = broken ? theme.alert : theme.accent
+        title.stringValue = layout.title
+        indent.constant = IntelFolderCell.inset(depth: 0) + IntelFolderCell.chevronWidth
+        detail.stringValue = layout.summary
+        detail.isHidden = false
+        titleCenter.isActive = false
+        titleTop.isActive = true
+        toolTip = layout.toolTip
+        setAccessibilityLabel("\(layout.title), layout, \(layout.summary)")
     }
 }
 

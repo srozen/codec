@@ -17,6 +17,8 @@ final class WindowModel: ObservableObject {
     @Published var navigatorTab: NavigatorTab = .files
     /// The right sidebar's tab; `timelineVisible` says whether it's showing.
     @Published var inspectorTab: InspectorTab = .commands
+    /// The theme in Settings, or the one the focused pane's project asks for.
+    @Published var theme: CodecTheme = .codec
 
     var selected: TerminalTab? { tabs.first { $0.id == selectedID } }
 }
@@ -36,6 +38,8 @@ struct TabBarActions {
     var beginRenaming: (TerminalTab) -> Void
     /// Ends an edit: a new name (blank resets it), or nil to cancel.
     var finishRenaming: (TerminalTab, String?) -> Void
+    /// Saves the tab's panes, folders and commands, to open again.
+    var saveAsLayout: (TerminalTab) -> Void = { _ in }
 }
 
 struct TabBar: View {
@@ -72,7 +76,7 @@ struct TabBar: View {
                 ForEach(Array(model.tabs.enumerated()), id: \.element.id) { index, tab in
                     let dragged = drag?.id == tab.id
                     TabButton(tab: tab, index: index, selected: tab.id == model.selectedID,
-                              renaming: tab.id == model.renamingTabID, theme: preferences.theme, actions: actions)
+                              renaming: tab.id == model.renamingTabID, theme: model.theme, actions: actions)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.row)) } action: { frames[tab.id] = $0 }
                         .offset(x: dragged ? dragDistance : drag.map { Self.slide(index, from: $0.index, to: dropIndex, by: $0.room) } ?? 0)
                         .zIndex(dragged ? 1 : 0)
@@ -100,7 +104,7 @@ struct TabBar: View {
                 .simultaneousGesture(TapGesture(count: 2).onEnded { titleBarDoubleClicked() })
         }
         .overlay(alignment: .bottom) {
-            Rectangle().fill(preferences.theme.dividerColor).frame(height: 1)
+            Rectangle().fill(model.theme.dividerColor).frame(height: 1)
         }
         .animation(.snappy(duration: 0.2), value: model.tabs.map(\.id))
     }
@@ -305,6 +309,7 @@ private struct TabButton: View {
             if tab.customTitle != nil {
                 Button("Reset Tab Name") { actions.finishRenaming(tab, "") }
             }
+            Button("Save Tab as Layout…") { actions.saveAsLayout(tab) }
             Divider()
             Button("Close Tab") { actions.close(tab) }
         }

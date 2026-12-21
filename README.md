@@ -119,6 +119,7 @@ Most of what's above relies on Codec's zsh integration, which loads automaticall
 | [The command line](docs/command-line.md) | Editing, selection, history, completion, command output |
 | [Commands sidebar](docs/commands-sidebar.md) | Going back to earlier commands and their output |
 | [Intel](docs/intel.md) | Saved scripts and notes, folders, the file format |
+| [Project settings](docs/project-settings.md) | A repository's own theme, prompt, variables and startup commands, and layouts |
 | [Files and editor](docs/files-and-editor.md) | File tree, editor, Markdown |
 | [Prompt and status bar](docs/prompt-and-status-bar.md) | Prompt builder, branch switcher, meters |
 | [Settings](docs/settings.md) | Themes, fonts, shell, alerts, sounds |

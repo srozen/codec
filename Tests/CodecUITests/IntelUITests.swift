@@ -146,6 +146,8 @@ struct IntelUITests {
                 case .section(_, let title): "# \(title)"
                 case .folder(let folder, let count): String(repeating: "  ", count: folder.depth - 1) + "\(folder.name)/ \(count)"
                 case .entry(let entry): String(repeating: "  ", count: entry.folder.split(separator: "/").count) + entry.item.title
+                case .layoutsSection: "# Layouts"
+                case .layout(let layout): layout.title
                 }
             }
         }

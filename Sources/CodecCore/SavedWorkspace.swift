@@ -66,6 +66,14 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
         }
     }
 
+    /// Each pane's folder, in reading order.
+    public var directories: [String] {
+        switch self {
+        case .pane(let directory, _): [directory]
+        case .split(_, let children, _): children.flatMap(\.directories)
+        }
+    }
+
     /// Builds the layout, making a pane for each directory (and kept contents), in reading order, and
     /// handing each split its saved sizes. Splits left with fewer than two children (from a damaged
     /// file) collapse; nil when there's no pane at all.

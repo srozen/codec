@@ -68,6 +68,8 @@ final class FakeHost: PaneHost {
     var windowTitle: String?
     private(set) var findsInAllPanes = 0
     func findInAllPanes(from pane: Pane) { findsInAllPanes += 1 }
+    private(set) var themeChanges = 0
+    func projectThemeDidChange(_ pane: Pane) { themeChanges += 1 }
 }
 
 /// A TCP port nothing is listening on, as far as can be told: the system picked it a moment ago.
@@ -135,7 +137,8 @@ final class TestEnvironment {
                                      intelFolder: directory.appendingPathComponent("intel"),
                                      savedPanesFolder: directory.appendingPathComponent("saved-panes"),
                                      explainer: explainer,
-                                     agentEventsFolder: directory.appendingPathComponent("agent-events"))
+                                     agentEventsFolder: directory.appendingPathComponent("agent-events"),
+                                     projectFilesFolder: directory.appendingPathComponent("project-files"))
         environment.coordinator = coordinator
     }
 

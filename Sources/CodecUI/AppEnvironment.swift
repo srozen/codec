@@ -99,6 +99,12 @@ final class AppEnvironment {
     let explainer: (any FailureExplaining)?
     /// Where each pane gets a folder for its coding agents' events.
     let agentEventsFolder: URL
+    /// Projects' own settings, and the user's defaults for them.
+    let projects: ProjectSettingsReader
+    /// Which projects may set variables and run commands.
+    let projectTrust: ProjectTrust
+    /// Where each pane writes what its project sets, for its shell.
+    let projectFilesFolder: URL
     weak var coordinator: (any AppCoordinating)?
     /// Sends once the prompt file has been rewritten, so panes waiting at a prompt can redraw it.
     let promptWritten = PassthroughSubject<Void, Never>()
@@ -107,8 +113,13 @@ final class AppEnvironment {
     init(preferences: Preferences, sounds: any SoundPlaying, notifier: any Notifying,
          systemMonitor: SystemMonitor, shellIntegration: ShellIntegration?, history: HistoryStore = HistoryStore(logURL: nil),
          intelFolder: URL = IntelLibrary.standardPersonalFolder, savedPanesFolder: URL = PaneArchive.standardFolder,
-         explainer: (any FailureExplaining)? = nil, agentEventsFolder: URL = AgentEventFolder.standardParent) {
+         explainer: (any FailureExplaining)? = nil, agentEventsFolder: URL = AgentEventFolder.standardParent,
+         projectFilesFolder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("codec-projects", isDirectory: true)) {
         self.intelFolder = intelFolder
+        // `~/.codec/config.yml`, beside the user's Intel.
+        projects = ProjectSettingsReader(personalFile: intelFolder.deletingLastPathComponent().appendingPathComponent("config.yml"))
+        projectTrust = shellIntegration?.projectTrust ?? ProjectTrust(file: projectFilesFolder.appendingPathComponent("project-decisions"))
+        self.projectFilesFolder = projectFilesFolder
         self.agentEventsFolder = agentEventsFolder
         self.explainer = explainer
         paneArchive = PaneArchive(folder: savedPanesFolder)

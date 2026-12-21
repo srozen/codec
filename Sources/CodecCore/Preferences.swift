@@ -71,6 +71,8 @@ public final class Preferences: ObservableObject {
     @Published public var showUsualDuration: Bool { didSet { store(showUsualDuration, .showUsualDuration) } }
     /// Activate a project's Python virtual environment (`.venv`) on the way in, once allowed; zsh only.
     @Published public var activateVenvs: Bool { didSet { store(activateVenvs, .activateVenvs) } }
+    /// Follow a repository's `.codec/config.yml`, and `~/.codec/config.yml`'s defaults for every repository.
+    @Published public var projectSettings: Bool { didSet { store(projectSettings, .projectSettings) } }
     /// Offers to explain a failed command with Apple Intelligence, on this Mac.
     @Published public var explainFailures: Bool { didSet { store(explainFailures, .explainFailures) } }
     /// Shows what a coding agent in a pane is doing, from its hooks, and alerts when it needs you.
@@ -98,7 +100,7 @@ public final class Preferences: ObservableObject {
         case themeID, fontName, fontSize, opacity, blur, scanlines, dimInactivePanes, bell, notifyInBackground,
              codecSounds, paneSounds, soundVolume, optionAsMeta, exitBehavior, shellIntegration, shellPath,
              showSystemStats, prompt, copyOnSelect, suggestCommands, historyKeys, friendlyCompletion, colorFileListings,
-             ezaForLs, recordHistory, restoreWindows, restorePaneContents, showUsualDuration, activateVenvs, explainFailures,
+             ezaForLs, recordHistory, restoreWindows, restorePaneContents, showUsualDuration, activateVenvs, projectSettings, explainFailures,
              checkForUpdates, commandSeparators, shadeAlternateCommands, scrollSpeed, foldLongOutput, foldLongOutputLines,
              showAgentStatus, otherAgents
     }
@@ -137,6 +139,7 @@ public final class Preferences: ObservableObject {
         .restorePaneContents: true,
         .showUsualDuration: true,
         .activateVenvs: true,
+        .projectSettings: true,
         .explainFailures: true,
         .showAgentStatus: true,
         .otherAgents: "",
@@ -180,6 +183,7 @@ public final class Preferences: ObservableObject {
         restorePaneContents = defaults.bool(forKey: Key.restorePaneContents.rawValue)
         showUsualDuration = defaults.bool(forKey: Key.showUsualDuration.rawValue)
         activateVenvs = defaults.bool(forKey: Key.activateVenvs.rawValue)
+        projectSettings = defaults.bool(forKey: Key.projectSettings.rawValue)
         explainFailures = defaults.bool(forKey: Key.explainFailures.rawValue)
         showAgentStatus = defaults.bool(forKey: Key.showAgentStatus.rawValue)
         otherAgents = defaults.string(forKey: Key.otherAgents.rawValue) ?? ""

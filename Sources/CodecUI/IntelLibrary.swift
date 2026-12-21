@@ -65,6 +65,8 @@ final class IntelLibrary: ObservableObject {
     @Published private(set) var project: [Entry] = []
     /// Every subfolder of both, empty ones too, sorted.
     @Published private(set) var folders: [Folder] = []
+    /// Tabs to open, the project's first (see `Layouts.swift`).
+    @Published private(set) var layouts: [Layout] = []
 
     /// Watches the folders while the Intel tab is showing.
     var isActive = false {
@@ -124,7 +126,20 @@ final class IntelLibrary: ObservableObject {
         if project.entries != self.project { self.project = project.entries }
         let folders = project.folders + personal.folders
         if folders != self.folders { self.folders = folders }
+        var layouts = layoutsFolder(for: .project).map { Self.readLayouts($0, source: .project, root: projectRealPath) } ?? []
+        layouts += layoutsFolder(for: .personal).map { Self.readLayouts($0, source: .personal, root: nil) } ?? []
+        if layouts != self.layouts { self.layouts = layouts }
     }
+
+    /// The repository's folder, as answers about it are kept under.
+    var projectRealPath: String? { projectRoot.map { ProjectSettingsReader.realPath($0.path) } }
+
+    /// `~/.codec/layouts`, beside the user's Intel, or the project's `.codec/layouts`.
+    func layoutsFolder(for source: Source) -> URL? {
+        folder(for: source)?.deletingLastPathComponent().appendingPathComponent("layouts", isDirectory: true)
+    }
+
+    func layoutsChanged() { changed() }
 
     /// Every `.md` file in a folder and its subfolders, sorted by folder then title, and the subfolders.
     static func read(_ folder: URL, source: Source) -> (entries: [Entry], folders: [Folder]) {
@@ -303,7 +318,7 @@ final class IntelLibrary: ObservableObject {
 
     private func watch() {
         guard isActive else { return watchers = [] }
-        let folders = [personalFolder] + (projectFolder.map { [$0] } ?? [])
+        let folders = [personalFolder, projectFolder, layoutsFolder(for: .personal), layoutsFolder(for: .project)].compactMap { $0 }
         // FSEvents watches a folder that may not exist yet through its parent.
         watchers = folders.compactMap { folder in
             let existing = FileManager.default.fileExists(atPath: folder.path) ? folder : folder.deletingLastPathComponent()

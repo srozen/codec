@@ -22,6 +22,8 @@ final class PaneView: NSView {
     /// Asks whether to activate a virtual environment; only as big as the question, so the rest of
     /// the pane takes clicks.
     let venvBanner: PassthroughHostingView<VenvBanner>
+    /// Asks whether to use a project's settings, under the question above when there are both.
+    let projectBanner: PassthroughHostingView<ProjectBanner>
     private let dimmer = PassthroughView()
     private let keyCatcher = KeyCatcherView()
     private(set) var isDimmed = false
@@ -40,15 +42,22 @@ final class PaneView: NSView {
     var onPointerMoved: (() -> Void)?
     /// The answer to the virtual environment question.
     var onVenvDecision: ((Toolchain.PythonEnvironment, VenvAnswer) -> Void)?
+    /// The answer to the project settings question.
+    var onProjectDecision: ((ProjectQuestion, VenvAnswer) -> Void)?
 
     init(session: Session, preferences: Preferences) {
         overlay = PassthroughHostingView(rootView: PaneOverlay(session: session, preferences: preferences))
-        venvBanner = PassthroughHostingView(rootView: VenvBanner(session: session, preferences: preferences) { _, _ in })
+        venvBanner = PassthroughHostingView(rootView: VenvBanner(session: session) { _, _ in })
+        projectBanner = PassthroughHostingView(rootView: ProjectBanner(session: session) { _, _ in })
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        venvBanner.rootView = VenvBanner(session: session, preferences: preferences) { [weak self] venv, decision in
+        venvBanner.rootView = VenvBanner(session: session) { [weak self] venv, decision in
             self?.onVenvDecision?(venv, decision)
         }
         venvBanner.sizingOptions = [.intrinsicContentSize]
+        projectBanner.rootView = ProjectBanner(session: session) { [weak self] question, answer in
+            self?.onProjectDecision?(question, answer)
+        }
+        projectBanner.sizingOptions = [.intrinsicContentSize]
         overlay.rootView = PaneOverlay(session: session, preferences: preferences,
                                        onRestart: { [weak self] in self?.onRestart?() },
                                        onClose: { [weak self] in self?.onDismiss?() })
@@ -65,7 +74,7 @@ final class PaneView: NSView {
             self?.onScroll?()
         }
 
-        for view in [commandSeparators, terminal, folds, finder.highlights, fileLink, scanlines, commandMark, finder.bar, dimmer, venvBanner, overlay,
+        for view in [commandSeparators, terminal, folds, finder.highlights, fileLink, scanlines, commandMark, finder.bar, dimmer, projectBanner, venvBanner, overlay,
                      keyCatcher] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
@@ -82,6 +91,9 @@ final class PaneView: NSView {
             venvBanner.topAnchor.constraint(equalTo: topAnchor),
             venvBanner.centerXAnchor.constraint(equalTo: centerXAnchor),
             venvBanner.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            projectBanner.topAnchor.constraint(equalTo: venvBanner.bottomAnchor),
+            projectBanner.centerXAnchor.constraint(equalTo: centerXAnchor),
+            projectBanner.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
             finder.bar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             finder.bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             barRoom,
@@ -634,7 +646,7 @@ struct PaneOverlay: View {
     var onClose: () -> Void = {}
 
     var body: some View {
-        let theme = preferences.theme
+        let theme = session.theme
         ZStack(alignment: .bottom) {
             Color.clear
             if let token = session.alertToken {

@@ -29,6 +29,8 @@ protocol PaneHost: AnyObject {
     var windowTitle: String? { get }
     /// Find in All Panes, from the terminal's context menu: the Commands sidebar, searching every pane.
     func findInAllPanes(from pane: Pane)
+    /// The project `pane` is in wants another theme than before, or none of its own any more.
+    func projectThemeDidChange(_ pane: Pane)
 }
 
 /// One shell in one pane: owns the process, the terminal view and the pane's `Session`.
@@ -48,8 +50,11 @@ final class Pane: LocalProcessTerminalViewDelegate {
     var terminal: CodecTerminalView { view.terminal }
     weak var host: (any PaneHost)?
 
-    private let environment: AppEnvironment
-    private var preferences: Preferences { environment.preferences }
+    let environment: AppEnvironment
+    var preferences: Preferences { environment.preferences }
+    /// The project the shell is in and what its settings do here (see `PaneProject.swift`).
+    var project = PaneProjectState()
+    private var projectObserver: NSObjectProtocol?
     private let activity = ActivityCounter()
     private var timer: Timer?
     private var ticks = 0
@@ -87,6 +92,14 @@ final class Pane: LocalProcessTerminalViewDelegate {
             self.host?.paneDidFinish(self)
         }
         view.onVenvDecision = { [weak self] venv, decision in self?.decide(venv, decision) }
+        view.onProjectDecision = { [weak self] question, answer in self?.decide(question, answer) }
+        projectObserver = NotificationCenter.default.addObserver(forName: Self.projectDecided, object: nil, queue: .main) { [weak self] note in
+            let root = note.object as? String
+            MainActor.assumeIsolated {
+                guard let self, let root, self.project.current?.root == root else { return }
+                self.refreshProject()
+            }
+        }
         venvObserver = NotificationCenter.default.addObserver(forName: Self.venvDecided, object: nil, queue: .main) { [weak self] note in
             let path = note.object as? String
             MainActor.assumeIsolated {
@@ -206,10 +219,16 @@ final class Pane: LocalProcessTerminalViewDelegate {
 
         // A prompt waiting for a command shows a new prompt style straight away, not after the next command.
         promptRefresh = environment.promptWritten.sink { [weak self] in
-            MainActor.assumeIsolated { self?.refreshPrompt() }
+            MainActor.assumeIsolated {
+                // This pane may have a prompt of its own, made from the one in Settings.
+                self?.refreshProject(redraw: false)
+                self?.refreshPrompt()
+            }
         }
-        applyPreferences()
         session.directory = directory ?? NSHomeDirectory()
+        // Before the shell starts, so its first prompt is the project's already.
+        refreshProject(redraw: false)
+        applyPreferences()
         if let contents { restore(contents) }
         environment.panes.add(self)
         watchAgentEvents()
@@ -262,7 +281,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
         var env = ProcessInfo.processInfo.environment
         for key in ["TERM_SESSION_ID", "ITERM_SESSION_ID", "ITERM_PROFILE", "TMUX", "TMUX_PANE",
                     "__CFBundleIdentifier", "CODEC_ORIG_ZDOTDIR", "_CODEC_HOOKED", "CODEC_SHELL_INTEGRATION",
-                    "CODEC_AGENT_EVENTS"] {
+                    "CODEC_AGENT_EVENTS", "CODEC_PROJECT_FILE"] {
             env.removeValue(forKey: key)
         }
         env["TERM"] = "xterm-256color"
@@ -272,8 +291,8 @@ final class Pane: LocalProcessTerminalViewDelegate {
         env["CODEC_PANE_ID"] = session.id.uuidString
         // Coding agents' hooks leave what they report here, whatever the shell.
         if preferences.showAgentStatus { env["CODEC_AGENT_EVENTS"] = agentEvents.url.path }
+        env["CODEC_PROJECT_FILE"] = projectFile.path
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
-        let theme = preferences.theme
         env["CODEC_SELECTION_STYLE"] = "bg=" + theme.selection.hexString
         env["CODEC_SUGGESTIONS"] = preferences.suggestCommands ? "1" : "0"
         env["CODEC_HISTORY_KEYS"] = preferences.historyKeys ? "1" : "0"
@@ -336,6 +355,9 @@ final class Pane: LocalProcessTerminalViewDelegate {
         fileLinkObservers = []
         if let venvObserver { NotificationCenter.default.removeObserver(venvObserver) }
         venvObserver = nil
+        if let projectObserver { NotificationCenter.default.removeObserver(projectObserver) }
+        projectObserver = nil
+        removeProjectFiles()
         agentEventSource?.cancel()
         agentEventSource = nil
         agentEvents.remove()
@@ -417,6 +439,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
            directory != session.directory {
             session.directory = directory
             refreshGitBranch()
+            refreshProject()
         }
     }
 
@@ -573,7 +596,11 @@ final class Pane: LocalProcessTerminalViewDelegate {
         let started = session.running?.started
         session.apply(event)
         // Answered while a command ran: the prompt is back.
-        if case .prompt = event, venvToActivateOnce != nil { activateVenvOnceIfAtPrompt() }
+        if case .prompt = event {
+            if venvToActivateOnce != nil { activateVenvOnceIfAtPrompt() }
+            // Its settings may have been edited since the last prompt.
+            refreshProject()
+        }
         if case .commandStarted(let started) = event {
             var block: CommandBlocks.Block?
             if let screen = pendingCommandScreen {
@@ -937,7 +964,6 @@ final class Pane: LocalProcessTerminalViewDelegate {
     /// when it's more than the name says.
     private func fileLinkTag(_ path: String, named name: String) -> FileLinkView.Tag {
         let file = (path as NSString).lastPathComponent
-        let theme = preferences.theme
         let icon = FileReference.isDirectory(path)
             ? FileIcons.image(for: FolderType.of(folderNamed: file), state: .closed, theme: theme)
             : FileIcons.image(for: FileType.of(fileNamed: file), theme: theme)
@@ -1071,7 +1097,10 @@ final class Pane: LocalProcessTerminalViewDelegate {
     /// that command's prompt is found.
     private func promptWasDrawn(on screen: (rows: [ScreenRow], cursorRow: Int)?) {
         promptIsDrawn = true
-        defer { refreshCommandSeparators() }
+        defer {
+            refreshCommandSeparators()
+            projectPromptWasDrawn()
+        }
         guard let screen else { return }
         let start = CommandBlocks.promptStart(cursorRow: screen.cursorRow, in: screen.rows, promptLines: session.promptLines)
         waitingPromptRow = start
@@ -1164,7 +1193,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
 
     /// The shell has drawn the prompt it's waiting at. Not so between a command finishing and its
     /// prompt, when what's on screen still ends with the command's output.
-    private var promptIsDrawn = false
+    var promptIsDrawn = false
     /// That prompt's first row, from where zsh marked its end. Nil when the mark came too late to say
     /// (something was typed ahead) or the terminal was resized since; the row is worked out from the
     /// cursor then.
@@ -1592,7 +1621,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
         let last = grid.frame(row: marked.upperBound - 1 - grid.viewportTop, columns: 0..<1)
         let line = grid.frame(row: target - grid.viewportTop, columns: 0..<grid.columns)
         view.mark(block: view.convert(first.union(last), from: nil), line: view.convert(line, from: nil),
-                  color: entry.failed ? preferences.theme.alert : preferences.theme.accent)
+                  color: entry.failed ? theme.alert : theme.accent)
         return target
     }
 
@@ -1658,7 +1687,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         let picker = BranchPicker(
-            repository: GitRepository(directory: URL(fileURLWithPath: session.directory)), theme: preferences.theme,
+            repository: GitRepository(directory: URL(fileURLWithPath: session.directory)), theme: theme,
             onSwitched: { [weak self] in self?.gitBranchDidChange() },
             onDismiss: { [weak popover] in popover?.performClose(nil) })
         let controller = NSHostingController(rootView: picker)
@@ -1996,7 +2025,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
     // MARK: - Preferences & view actions
 
     func applyPreferences() {
-        let theme = preferences.theme
+        if session.theme != theme { session.theme = theme }
         if CGFloat(preferences.fontSize) != baseFontSize {
             fontSize = max(7, fontSize + CGFloat(preferences.fontSize) - baseFontSize)
             baseFontSize = CGFloat(preferences.fontSize)
@@ -2050,6 +2079,7 @@ final class Pane: LocalProcessTerminalViewDelegate {
         guard path != session.directory else { return }
         session.directory = path
         refreshGitBranch()
+        refreshProject()
     }
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {

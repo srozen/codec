@@ -16,7 +16,7 @@ struct StatusBar: View {
     var explain: (Pane) -> Void = { _ in }
 
     var body: some View {
-        let theme = preferences.theme
+        let theme = model.theme
         HStack(spacing: 6) {
             if let tab = model.selected {
                 TabStatus(tab: tab, theme: theme, explain: canExplain ? explain : nil)

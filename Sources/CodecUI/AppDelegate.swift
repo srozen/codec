@@ -227,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             settingsWindow = SettingsView.makeWindow(preferences: environment.preferences, sounds: environment.sounds,
                                                      history: environment.history,
                                                      venvDecisions: environment.shellIntegration?.venvDecisions,
+                                                     projectTrust: environment.projectTrust,
                                                      runCommand: { [weak self] in self?.runInNewTab($0) },
                                                      updates: updater.map { updater in
                                                          SettingsView.Updates(version: "\(updater.current)") { [weak updater] in

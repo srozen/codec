@@ -9,6 +9,10 @@ import Foundation
 /// With `CODEC_VENV` set, it activates a project's `.venv` on the way in and deactivates it on the way
 /// out, once the user said yes; their answers are kept in `venvDecisions`.
 ///
+/// With `CODEC_PROJECT_FILE` set, it applies what Codec writes there for the project the shell is in
+/// (see `ProjectShellFile`): the prompt, and the environment variables the user allowed, put back as
+/// they were on the way out.
+///
 /// It also adds history suggestions as you type, ↑ and ⌃R for Codec's history, and friendlier Tab
 /// completion, each when Codec sets `CODEC_SUGGESTIONS`, `CODEC_HISTORY_KEYS` or `CODEC_COMPLETION`, and
 /// makes `ls` run eza when it sets `CODEC_EZA`.
@@ -35,6 +39,8 @@ public struct ShellIntegration: Sendable {
     public var promptFile: URL { zshDirectory.appendingPathComponent("prompt.zsh") }
     /// Which virtual environments the user let Codec activate; read by the shell, written by Codec.
     public var venvDecisions: VenvDecisions { VenvDecisions(file: directory.appendingPathComponent("venv-decisions")) }
+    /// Which projects the user let set variables and run commands; read and written by Codec.
+    public var projectTrust: ProjectTrust { ProjectTrust(file: directory.appendingPathComponent("project-decisions")) }
 
     /// The script coding agents' hooks run to tell their pane what they're doing, for any shell.
     public var agentHooks: AgentHooks { AgentHooks(script: directory.appendingPathComponent("agent-hook")) }
@@ -141,8 +147,9 @@ public struct ShellIntegration: Sendable {
       local dir=${PWD//\%/%25}
       _codec_osc "7;file://${HOST}${dir// /%20}"
       _codec_env_check
+      _codec_project_check
       _codec_report_toolchain
-      [[ -n "$CODEC_PROMPT_FILE" && -r "$CODEC_PROMPT_FILE" ]] && source "$CODEC_PROMPT_FILE"
+      _codec_source_prompt
       # cl=line: clicking on the command line moves the cursor there.
       _codec_osc "133;A;cl=line"
       _codec_report_prompt
@@ -173,6 +180,65 @@ public struct ShellIntegration: Sendable {
     }
 
     _codec_base64() { builtin print -rn -- "$1" | command base64 | command tr -d '\n' }
+
+    # --- Project settings -------------------------------------------------------------
+    # Codec writes $CODEC_PROJECT_FILE for the repository this pane is in: its folder, a prompt file of
+    # its own if it has one, and the variables its .codec/config.yml sets (once allowed). They're set
+    # while the shell is in that folder, and put back as they were as soon as it leaves, before Codec
+    # hears of it.
+
+    typeset -g _codec_project_prompt=     # the prompt file in effect here instead of Codec's
+    typeset -g _codec_project_state=      # the variables in effect, as last applied
+    typeset -ga _codec_project_saved=()   # name, whether it was set, what it was, for each
+
+    _codec_project_check() {
+      typeset -g _codec_next_root= _codec_next_prompt=
+      typeset -ga _codec_next_env=()
+      [[ -n $CODEC_PROJECT_FILE && -r $CODEC_PROJECT_FILE ]] && source $CODEC_PROJECT_FILE
+      # `*`: outside a project, a prompt of this pane's own.
+      local here=${PWD:A}
+      if [[ $_codec_next_root != "*" && $here != "$_codec_next_root" && $here != "$_codec_next_root"/* ]]; then
+        _codec_next_prompt=
+        _codec_next_env=()
+      fi
+      _codec_project_prompt=$_codec_next_prompt
+      local state="${(pj:\0:)_codec_next_env}"
+      [[ $state == "$_codec_project_state" ]] && return 0
+      _codec_project_restore
+      local i name
+      for (( i = 1; i < $#_codec_next_env; i += 2 )); do
+        name=$_codec_next_env[i]
+        if [[ -v $name ]]; then
+          _codec_project_saved+=($name 1 "${(P)name}")
+        else
+          _codec_project_saved+=($name 0 '')
+        fi
+        export "$name=${_codec_next_env[i+1]}"
+      done
+      _codec_project_state=$state
+      return 0
+    }
+
+    _codec_project_restore() {
+      local i
+      for (( i = 1; i < $#_codec_project_saved; i += 3 )); do
+        if (( _codec_project_saved[i+1] )); then
+          export "$_codec_project_saved[i]=${_codec_project_saved[i+2]}"
+        else
+          unset $_codec_project_saved[i]
+        fi
+      done
+      _codec_project_saved=()
+      _codec_project_state=
+    }
+
+    # The project's prompt while in it, or else Codec's.
+    _codec_source_prompt() {
+      local file=${_codec_project_prompt:-$CODEC_PROMPT_FILE}
+      [[ -n $file && -r $file ]] || file=$CODEC_PROMPT_FILE
+      [[ -n $file && -r $file ]] && source $file
+      return 0
+    }
 
     # --- Python environments and tool versions -----------------------------------------
     # With CODEC_VENV set, a virtual environment (.venv with a pyvenv.cfg) in the current folder or one
@@ -353,12 +419,14 @@ public struct ShellIntegration: Sendable {
         _codec_return $_codec_status
         $hook
       done
-      # Codec may have just been told to activate a virtual environment, or not to.
+      # Codec may have just been told to activate a virtual environment, or not to, or have just
+      # written what the project it's in sets.
       _codec_env_check
+      _codec_project_check
       _codec_report_toolchain >/dev/tty
       # The prompt file counts prompts to put a blank line before all but the first; this is the same prompt again.
       (( ${_codec_prompt_count:-0} > 0 )) && (( _codec_prompt_count-- ))
-      [[ -n "$CODEC_PROMPT_FILE" && -r "$CODEC_PROMPT_FILE" ]] && source "$CODEC_PROMPT_FILE"
+      _codec_source_prompt
       # A hook may have built PS1 anew, and a new prompt style may take more or fewer lines.
       _codec_mark_prompt
       _codec_report_prompt >/dev/tty

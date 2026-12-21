@@ -14,6 +14,10 @@ There are two kinds of items:
 - **Personal** Intel is yours, in `~/.codec/intel`: easy to back up or keep in a dotfiles repository.
 - **Project** Intel lives in the repository of the focused pane, in `.codec/intel`, so you can commit it and share it with your team. It shows first, under "Project · name", and follows the focused pane from repository to repository.
 
+## Layouts
+
+Above both, **Layouts** lists the tabs you saved to open again, with their panes, folders and commands: the project's from `.codec/layouts`, and yours from `~/.codec/layouts`. Click one to open it. See [Project settings › Layouts](project-settings.md#layouts).
+
 ## Running a script
 
 Click a script, or pick it in the command palette ("Intel: …"), to open its form:

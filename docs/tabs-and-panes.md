@@ -6,7 +6,7 @@
 
 Tabs live in the title bar. ⌘T opens one after the last tab, in the current directory; ⌘1…⌘9 go to a tab, ⇧⌘] / ⇧⌘[ or ⌃⇥ move between them.
 
-A tab is titled after what's running in it. To name it yourself, double-click it, right-click › Rename Tab…, or press ⇧⌘R. Clear the name to go back to the automatic title.
+A tab is titled after what's running in it. To name it yourself, double-click it, right-click › Rename Tab…, or press ⇧⌘R. Clear the name to go back to the automatic title. Right-click › Save Tab as Layout… keeps its panes, folders and running commands, to [open again](project-settings.md#layouts).
 
 Rest the pointer on a tab for its folder, and the [ports](prompt-and-status-bar.md#listening-ports) its panes' programs are listening on: "Listening on :3000 (node)". The [Ports tab](prompt-and-status-bar.md#every-port-in-one-place) of the right sidebar (⇧⌘O) and Window › Listening Ports list them for every tab and window, and go to the pane of the one you choose.
 

@@ -1013,3 +1013,65 @@ struct ListingTests {
         #expect(await lsAlias(try await shell(setting: false)) == "")
     }
 }
+
+@Suite("Project settings in zsh", .serialized, .timeLimit(.minutes(1)),
+       .enabled(if: FileManager.default.isExecutableFile(atPath: "/bin/zsh")))
+struct ProjectSettingsInZshTests {
+    /// A zsh told, as a pane does, what the project in `project` sets.
+    private func shell(_ project: TemporaryDirectory, environment: [ProjectConfig.Variable], promptFile: String? = nil,
+                       rc: String = "PS1='%# '\nexport KEPT=before\n") async throws -> ZshHarness {
+        let file = project.url.appendingPathComponent("project.zsh")
+        let root = realPath(try project.directory("app/src").deletingLastPathComponent())
+        try ProjectShellFile.text(root: root, promptFile: promptFile, environment: environment)
+            .write(to: file, atomically: true, encoding: .utf8)
+        let zsh = try ZshHarness(homeFiles: [".zshrc": rc], environment: ["CODEC_PROJECT_FILE": file.path])
+        #expect(await zsh.waitForPrompt())
+        return zsh
+    }
+
+    private func value(_ zsh: ZshHarness, _ name: String) async -> String? {
+        guard await zsh.waitForPrompt() else { return nil }
+        let before = zsh.payloads(9999).count
+        zsh.send("print -rn -- $'\\e]9999;value='\"${(P)${:-\(name)}-(unset)}\"$'\\a'\r")
+        guard await zsh.wait(until: { zsh.payloads(9999).count > before }) else { return nil }
+        return zsh.payloads(9999).last.map { String($0.dropFirst("value=".count)) }
+    }
+
+    @Test func setsVariablesInTheProjectAndPutsThemBackOutsideIt() async throws {
+        let project = try TemporaryDirectory()
+        let zsh = try await shell(project, environment: [.init("DATABASE_URL", "postgres://localhost/a b'c"), .init("KEPT", "inside")])
+        #expect(await value(zsh, "DATABASE_URL") == "(unset)")
+        #expect(await zsh.run("cd '\(project.url.path)/app/src'"))
+        #expect(await value(zsh, "DATABASE_URL") == "postgres://localhost/a b'c")
+        #expect(await value(zsh, "KEPT") == "inside")
+        #expect(await zsh.run("cd /tmp"))
+        #expect(await value(zsh, "DATABASE_URL") == "(unset)")
+        #expect(await value(zsh, "KEPT") == "before")
+    }
+
+    @Test func followsChangesToWhatTheProjectSets() async throws {
+        let project = try TemporaryDirectory()
+        let zsh = try await shell(project, environment: [.init("A", "1"), .init("B", "1")])
+        #expect(await zsh.run("cd '\(project.url.path)/app'"))
+        #expect(await value(zsh, "A") == "1")
+        let root = realPath(project.url.appendingPathComponent("app"))
+        try ProjectShellFile.text(root: root, promptFile: nil, environment: [.init("A", "2")])
+            .write(to: project.url.appendingPathComponent("project.zsh"), atomically: true, encoding: .utf8)
+        #expect(await zsh.run("true"))
+        #expect(await value(zsh, "A") == "2")
+        #expect(await value(zsh, "B") == "(unset)")
+    }
+
+    @Test func usesTheProjectsPromptWhileInIt() async throws {
+        let project = try TemporaryDirectory()
+        var prompt = PromptConfiguration.default.showing([.directory])
+        prompt.symbol = "λ"
+        try project.file("prompt.zsh", prompt.zshScript())
+        let zsh = try await shell(project, environment: [], promptFile: project.url.appendingPathComponent("prompt.zsh").path)
+        #expect(await zsh.run("cd '\(project.url.path)/app'"))
+        #expect(await zsh.wait { zsh.lastLine.contains("λ") })
+        // Outside it, the .zshrc's own again: Codec's prompt file hands it back.
+        #expect(await zsh.run("cd /tmp"))
+        #expect(await zsh.wait { zsh.lastLine.hasPrefix("%") })
+    }
+}

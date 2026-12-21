@@ -10,7 +10,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     /// Called when something worth saving changed: tabs, splits, directories, the window's frame.
     var onStateChange: (() -> Void)?
 
-    private let environment: AppEnvironment
+    let environment: AppEnvironment
     private var preferences: Preferences { environment.preferences }
     private let backdrop = NSVisualEffectView()
     private let tint = NSView()
@@ -131,20 +131,21 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
                     self.setInspectorVisible(!self.model.timelineVisible)
                 },
                 beginRenaming: { [weak self] in self?.beginRenaming($0) },
-                finishRenaming: { [weak self] in self?.finishRenaming($0, to: $1) })))
+                finishRenaming: { [weak self] in self?.finishRenaming($0, to: $1) },
+                saveAsLayout: { [weak self] in self?.showLayoutSaver(for: $0) })))
         tabBar.movesWindow = false
         statusBar = PassthroughHostingView(rootView: StatusBar(
             model: model, preferences: preferences, monitor: environment.systemMonitor, explainer: environment.explainer,
             explain: { [weak self] pane in self?.explainLastFailure(in: pane) }))
         palette = PassthroughHostingView(rootView: AnyView(EmptyView()))
         palette.capturesMouse = false
-        sidebar = FileTreeSidebar(model: fileTree, theme: preferences.theme)
+        sidebar = FileTreeSidebar(model: fileTree, theme: theme)
         sidebar.actions = fileTreeActions()
         sidebar.onResize = { [weak self] width in self?.resizeFileTree(to: width) }
-        intelSidebar = IntelSidebar(library: intel, theme: preferences.theme, defaults: preferences.stateDefaults)
+        intelSidebar = IntelSidebar(library: intel, theme: theme, defaults: preferences.stateDefaults)
         intelSidebar.actions = intelActions()
         intelSidebar.onResize = { [weak self] width in self?.resizeFileTree(to: width) }
-        navigatorBar = NSHostingView(rootView: NavigatorBar(model: model, theme: preferences.theme, select: { _ in }))
+        navigatorBar = NSHostingView(rootView: NavigatorBar(model: model, theme: theme, select: { _ in }))
         navigatorBar.rootView = makeNavigatorBar()
         for view in [navigatorBar!, sidebar!, intelSidebar!] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -169,7 +170,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         sidebarWidth = navigator.widthAnchor.constraint(equalToConstant: 0)
         fileTreeWidth = storedWidth > 0 ? min(max(CGFloat(storedWidth), FileTreeSidebar.widthRange.lowerBound), FileTreeSidebar.widthRange.upperBound) : FileTreeSidebar.defaultWidth
 
-        timelineSidebar = CommandTimelineSidebar(theme: preferences.theme, codeFont: preferences.font())
+        timelineSidebar = CommandTimelineSidebar(theme: theme, codeFont: preferences.font())
         timelineSidebar.onResize = { [weak self] width in self?.resizeTimeline(to: width) }
         timelineSidebar.onSaveToIntel = { [weak self] entry, pane in self?.saveToIntel(entry, from: pane) }
         timelineSidebar.places = { [weak self] in self?.panePlaces() ?? [] }
@@ -182,10 +183,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         }
         timelineSidebar.isHidden = true
         ports.host = self
-        portsSidebar = PortsSidebar(model: ports, theme: preferences.theme)
+        portsSidebar = PortsSidebar(model: ports, theme: theme)
         portsSidebar.onResize = { [weak self] width in self?.resizeTimeline(to: width) }
         portsSidebar.isHidden = true
-        inspectorBar = NSHostingView(rootView: InspectorBar(model: model, theme: preferences.theme, select: { _ in }))
+        inspectorBar = NSHostingView(rootView: InspectorBar(model: model, theme: theme, select: { _ in }))
         inspectorBar.rootView = makeInspectorBar()
         for view in [inspectorBar!, timelineSidebar!, portsSidebar!] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -210,7 +211,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
             ? min(max(CGFloat(storedTimelineWidth), CommandTimelineSidebar.widthRange.lowerBound), CommandTimelineSidebar.widthRange.upperBound)
             : CommandTimelineSidebar.defaultWidth
 
-        editorPanel = EditorPanel(model: editor, theme: preferences.theme, font: preferences.font())
+        editorPanel = EditorPanel(model: editor, theme: theme, font: preferences.font())
         editorPanel.openFile = { [weak self] url in self?.openFile(url, pin: true, focus: false) }
         editorPanel.runCode = { [weak self] code, run in self?.runFromDocument(code, run: run) }
         editorPanel.onResize = { [weak self] width in self?.resizeEditor(to: width) }
@@ -275,8 +276,28 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         }
     }
 
+    /// The window's theme: the one the focused pane's project asks for, or else the one in Settings.
+    var theme: CodecTheme { focusedPane?.project.theme ?? preferences.theme }
+
     private func applyPreferences() {
-        let theme = preferences.theme
+        // Projects' settings may have been turned on or off.
+        allPanes.forEach { $0.refreshProject() }
+        applyTheme()
+        installSelectedTab(force: true)
+    }
+
+    /// Follows the focused pane's project, as focus moves or its settings change.
+    private func followProjectTheme() {
+        if model.theme != theme { applyTheme() }
+    }
+
+    func projectThemeDidChange(_ pane: Pane) {
+        if pane === focusedPane { followProjectTheme() }
+    }
+
+    private func applyTheme() {
+        let theme = theme
+        model.theme = theme
         window?.appearance = theme.appearance
         backdrop.isHidden = !preferences.blur
         tint.layer?.backgroundColor = theme.background.withAlphaComponent(preferences.blur ? preferences.opacity : 1).cgColor
@@ -287,8 +308,18 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         portsSidebar?.apply(theme: theme)
         if inspectorBar != nil { inspectorBar.rootView = makeInspectorBar() }
         editorPanel?.apply(theme: theme, font: preferences.font())
-        allPanes.forEach { $0.applyPreferences() }
-        installSelectedTab(force: true)
+        for pane in allPanes {
+            pane.setWindowTheme(theme)
+            pane.applyPreferences()
+        }
+        // The splits stay as they are: this may be on the way to a click in one of their panes.
+        func recolor(_ view: NSView) {
+            guard let split = view as? PaneSplitView else { return }
+            split.divider = theme.divider
+            split.needsDisplay = true
+            split.arrangedSubviews.forEach(recolor)
+        }
+        paneContainer.subviews.forEach(recolor)
     }
 
     /// Puts the selected tab's panes in the window, rebuilding the view tree if the layout changed.
@@ -297,7 +328,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         let layoutChanged = tab !== installedTab || installedLayout.map { !$0.isSameShape(as: tab.layout) } ?? true
         if force || layoutChanged {
             paneContainer.subviews.forEach { $0.removeFromSuperview() }
-            let root = tab.makeView(divider: preferences.theme.divider)
+            let root = tab.makeView(divider: theme.divider)
             root.translatesAutoresizingMaskIntoConstraints = false
             paneContainer.addSubview(root)
             NSLayoutConstraint.activate(root.constraintsFilling(paneContainer))
@@ -311,6 +342,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     /// Dims inactive panes and gives the focused one the keyboard.
     private func updatePaneFocus() {
         guard let tab = model.selected else { return }
+        followProjectTheme()
         let dim = preferences.dimInactivePanes && tab.panes.count > 1
         for pane in tab.panes {
             pane.view.setDimmed(dim && pane !== tab.focused)
@@ -377,7 +409,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     }
 
     private func makeNavigatorBar() -> NavigatorBar {
-        NavigatorBar(model: model, theme: preferences.theme) { [weak self] tab in
+        NavigatorBar(model: model, theme: theme) { [weak self] tab in
             guard let self else { return }
             self.setNavigatorVisible(true, tab: tab)
             self.focusNavigator()
@@ -420,6 +452,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
                 self.editor.selected?.mode = .source
             },
             create: { [weak self] kind, source, folder in self?.newIntel(kind, source: source, folder: folder) },
+            openLayout: { [weak self] layout in self?.openLayout(layout) },
+            openURL: { [weak self] url in self?.openFile(url, pin: true, focus: true) },
             focusTerminal: { [weak self] in self?.focusTerminal() })
     }
 
@@ -439,7 +473,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     private(set) var isShowingOverlayForm = false
 
     /// Shows a form over the window, as the history search is.
-    private func showOverlayForm(_ form: some View) {
+    func showOverlayForm(_ form: some View) {
         if model.paletteOpen { hideCommandPalette() }
         model.paletteOpen = true
         isShowingOverlayForm = true
@@ -461,7 +495,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     func showIntelRun(_ entry: IntelLibrary.Entry) {
         let pane = focusedPane
         showOverlayForm(IntelRunView(
-            item: entry.item, theme: preferences.theme, codeFont: preferences.font(), canInsert: pane?.isAtCommandLine ?? false,
+            item: entry.item, theme: theme, codeFont: preferences.font(), canInsert: pane?.isAtCommandLine ?? false,
             insert: { [weak self, weak pane] command in
                 self?.hideCommandPalette()
                 pane?.replaceCommandLine(with: command, run: false)
@@ -480,7 +514,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         intel.reload()
         let folders = { (source: IntelLibrary.Source) in self.intel.folders(in: source).map(\.path) }
         showOverlayForm(IntelEditView(
-            item: item, source: source, folder: folder ?? existing?.folder ?? "", isNew: existing == nil, theme: preferences.theme,
+            item: item, source: source, folder: folder ?? existing?.folder ?? "", isNew: existing == nil, theme: theme,
             projectName: intel.projectName, folders: [.personal: folders(.personal), .project: folders(.project)],
             branch: branch ?? focusedPane?.session.gitBranch,
             save: { [weak self] item, source, folder in
@@ -554,7 +588,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     }
 
     private func makeInspectorBar() -> InspectorBar {
-        InspectorBar(model: model, theme: preferences.theme) { [weak self] tab in
+        InspectorBar(model: model, theme: theme) { [weak self] tab in
             guard let self else { return }
             self.setInspectorVisible(true, tab: tab)
             if tab == .commands {
@@ -809,6 +843,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     private func makePane(directory: String?, sound: Bool = true, contents: SavedPaneContents? = nil) -> Pane {
         let pane = Pane(directory: directory, environment: environment, restoring: contents)
         pane.host = self
+        pane.setWindowTheme(theme)
+        pane.applyPreferences()
         if sound, preferences.paneSounds { environment.sounds.play(.lock) }
         return pane
     }
@@ -879,6 +915,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         let panes = layout.leaves
         let tab = TerminalTab(layout: layout, focused: panes[min(max(saved.focusedPane, 0), panes.count - 1)], shares: shares)
         tab.rename(to: saved.title)
+        return tab
+    }
+
+    /// Opens a tab as `saved` describes it, after the last one, and selects it.
+    func openTab(_ saved: SavedTab) -> TerminalTab? {
+        guard let tab = makeTab(from: saved, contents: { _ in nil }) else { return nil }
+        insert(tab, at: model.tabs.count)
+        select(tab)
         return tab
     }
 
@@ -1115,7 +1159,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
     private func historyView(for pane: Pane, typed: String, dismiss: @escaping () -> Void) -> HistoryView {
         // Picks up commands other terminals added to the shell's history file.
         environment.history.load()
-        return HistoryView(store: environment.history, theme: preferences.theme, codeFont: preferences.font(),
+        return HistoryView(store: environment.history, theme: theme, codeFont: preferences.font(),
                            directory: pane.session.directory, canInsert: pane.isAtCommandLine, query: typed,
                            onChoose: { [weak self, weak pane] choice in
                                dismiss()
@@ -1152,7 +1196,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
         let popover = NSPopover()
         popover.behavior = .transient
         let controller = NSHostingController(rootView: HistoryMenuView(
-            model: menu, theme: preferences.theme, codeFont: preferences.font(),
+            model: menu, theme: theme, codeFont: preferences.font(),
             onPick: { [weak self] index in self?.pickFromHistoryMenu(index) },
             onForget: { [weak self] command in self?.forgetFromHistoryMenu(command) }))
         controller.sizingOptions = .preferredContentSize
@@ -1612,6 +1656,16 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate, NSMe
                                   systemImage: script ? "apple.terminal" : "doc.text") { [weak self] in
                 guard let self else { return }
                 if script { self.showIntelRun(entry) } else { self.openFile(entry.url, pin: true, focus: false) }
+            })
+        }
+        for layout in intel.layouts where layout.layout != nil {
+            commands.append(.init(id: "layout-\(layout.id)", title: "Layout: \(layout.title)", systemImage: "rectangle.split.2x1") { [weak self] in
+                self?.openLayout(layout)
+            })
+        }
+        if let tab = model.selected {
+            commands.append(.init(id: "save-layout", title: "Save Current Tab as Layout…", systemImage: "rectangle.split.2x1") { [weak self] in
+                self?.showLayoutSaver(for: tab)
             })
         }
         for (index, tab) in model.tabs.enumerated() {

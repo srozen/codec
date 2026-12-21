@@ -14,6 +14,8 @@ struct SettingsView: View {
     var history: HistoryStore?
     /// The answers about which virtual environments to activate, to forget them.
     var venvDecisions: VenvDecisions?
+    /// The answers about projects' variables and commands, to change them.
+    var projectTrust: ProjectTrust?
     /// Runs a command in a new terminal tab: nil where there's no app to open one.
     var runCommand: ((String) -> Void)?
     var updates: Updates?
@@ -24,8 +26,8 @@ struct SettingsView: View {
         TabView {
             AppearanceSettings(prefs: preferences)
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
-            ShellSettings(prefs: preferences, history: history, venvDecisions: venvDecisions, runCommand: runCommand,
-                          agentHooks: agentHooks)
+            ShellSettings(prefs: preferences, history: history, venvDecisions: venvDecisions, projectTrust: projectTrust,
+                          runCommand: runCommand, agentHooks: agentHooks)
                 .tabItem { Label("Shell", systemImage: "terminal") }
             PromptSettings(prefs: preferences)
                 .tabItem { Label("Prompt", systemImage: "chevron.right.square") }
@@ -41,11 +43,12 @@ struct SettingsView: View {
     /// The Settings window: resizable, sized to fit the screen, with each tab scrolling on its own.
     @MainActor
     static func makeWindow(preferences: Preferences, sounds: any SoundPlaying, history: HistoryStore? = nil,
-                           venvDecisions: VenvDecisions? = nil, runCommand: ((String) -> Void)? = nil,
+                           venvDecisions: VenvDecisions? = nil, projectTrust: ProjectTrust? = nil,
+                           runCommand: ((String) -> Void)? = nil,
                            updates: Updates? = nil, agentHooks: AgentHooks? = nil) -> NSWindow {
         let controller = NSHostingController(rootView: SettingsView(preferences: preferences, sounds: sounds, history: history,
-                                                                    venvDecisions: venvDecisions, runCommand: runCommand,
-                                                                    updates: updates, agentHooks: agentHooks))
+                                                                    venvDecisions: venvDecisions, projectTrust: projectTrust,
+                                                                    runCommand: runCommand, updates: updates, agentHooks: agentHooks))
         controller.sizingOptions = [.minSize]
         let window = NSWindow(contentViewController: controller)
         window.title = "Settings"
@@ -180,8 +183,9 @@ private struct ShellSettings: View {
     /// Checked again whenever a window comes forward, so the offer to install goes once it's done.
     @State private var ezaInstalled = Eza.isInstalled()
     @StateObject private var venvs: VenvDecisionsModel
+    @StateObject private var projects: ProjectDecisionsModel
 
-    init(prefs: Preferences, history: HistoryStore?, venvDecisions: VenvDecisions?, runCommand: ((String) -> Void)?,
+    init(prefs: Preferences, history: HistoryStore?, venvDecisions: VenvDecisions?, projectTrust: ProjectTrust?, runCommand: ((String) -> Void)?,
          agentHooks: AgentHooks? = nil) {
         self.prefs = prefs
         self.agentHooks = agentHooks
@@ -189,6 +193,7 @@ private struct ShellSettings: View {
         self.venvDecisions = venvDecisions
         self.runCommand = runCommand
         _venvs = StateObject(wrappedValue: VenvDecisionsModel(decisions: venvDecisions))
+        _projects = StateObject(wrappedValue: ProjectDecisionsModel(trust: projectTrust))
     }
 
     var body: some View {
@@ -248,6 +253,16 @@ private struct ShellSettings: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
                 ezaInstalled = Eza.isInstalled()
+            }
+            Section {
+                Toggle("Use projects’ own settings (.codec/config.yml)", isOn: $prefs.projectSettings)
+                ProjectDecisionsList(model: projects)
+                    .onAppear { projects.reload() }
+            } header: {
+                Text("Project settings")
+            } footer: {
+                Text("A repository can have its own theme, prompt segments and tab title, which apply while you’re in it, and environment variables and startup commands, which Codec asks about first: Always, This Time, or Never. If they change after you allowed them, it asks again. ~/.codec/config.yml has your own defaults for every repository. Variables, prompts and startup commands need zsh.")
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Activate a project’s Python environment (.venv)", isOn: $prefs.activateVenvs)

@@ -49,6 +49,12 @@ final class Session: ObservableObject {
     @Published var toolchain = Toolchain()
     /// A virtual environment found where the shell is, waiting for the user to say whether to activate it.
     @Published var pendingVenv: Toolchain.PythonEnvironment?
+    /// What the project's settings call its tab, while the shell is idle in it.
+    @Published var projectTitle: String?
+    /// A project whose settings set variables or run commands, waiting for the user to allow them.
+    @Published var pendingProject: ProjectQuestion?
+    /// The theme the pane is drawn in: its window's, which follows the focused pane's project.
+    @Published var theme: CodecTheme = .codec
     /// The TCP ports the programs started from the pane listen on, lowest first.
     @Published var listeningPorts: [ListeningPort] = []
     /// What the coding agent running in the pane is doing, when one is.
@@ -74,7 +80,7 @@ final class Session: ObservableObject {
         } else if !processName.isEmpty, !CommandNames.isShell(processName) {
             program = processName
         } else {
-            return directoryName.isEmpty ? processName : directoryName
+            return projectTitle ?? (directoryName.isEmpty ? processName : directoryName)
         }
         guard let agent, !directoryName.isEmpty else { return program }
         return "\(CodingAgents.displayName(of: program) == nil ? agent.agent : program) · \(directoryName)"

@@ -65,6 +65,14 @@ The **file tree** (⇧⌘E) follows you as you `cd`, colors files by git status,
 
 Click anywhere in the command you're typing to put the cursor there, drag to select part of it, double-click a word, ⌘X it. zsh stays the editor underneath, so your completion, key bindings and plugins keep working. Double-click a path with its line number, a URL or a flag with its value to select all of it at once. Tab completion ignores case, matches inside names, and forgives a typo.
 
+## Agents that say when they need you
+
+<img src="docs/images/agents.png" alt="Coding agents in tabs, each with its logo: Claude waiting for permission to run the tests, with a clock of how long it has waited; Gemini editing a file; Codex finished">
+
+Run `claude` in one tab and get on with something in another: each agent's tab wears its maker's logo. When it stops to ask whether it may run the tests, its tab lights up in the call color with a clock counting how long it's waited, and if you're elsewhere, Codec calls you. While it works, the status bar says what it's doing, "editing CheckoutView.swift"; when it's done, its tab shows a check and what the turn did. In the Commands sidebar, each file it read or edited and each command it ran are listed under it. Claude Code and Codex report through their hooks, installed from Settings in one click; Gemini, Aider and other agents are recognized by name.
+
+→ [Tabs and panes › Coding agents](docs/tabs-and-panes.md#coding-agents)
+
 ## Splits, branches and a prompt you build
 
 <img src="docs/images/branches.png" alt="Two panes side by side, and the branch switcher open">
@@ -123,4 +131,4 @@ Most of what's above relies on Codec's zsh integration, which loads automaticall
 
 ## License
 
-Codec is released under the [MIT License](LICENSE).
+Codec is released under the [MIT License](LICENSE). The coding agents' logos in `Resources/AgentLogos` aren't covered by it: they belong to their makers, and are included unaltered to say which agent runs in a pane (see the NOTICE.txt beside them).

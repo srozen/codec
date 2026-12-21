@@ -49,6 +49,49 @@ A bell, or a command that ran longer than 10 seconds finishing, in a pane you ar
 
 In the focused pane, the bell shows a small "!" at the cursor. What the bell does is up to you in [Settings › Alerts](settings.md#alerts).
 
+A [coding agent](#coding-agents) that stops to ask you something, or finishes a turn longer than 10 seconds, in a pane you aren't looking at, does the same.
+
+## Coding agents
+
+You start `claude` in one tab, go on with something else in another, and the agent stops to ask whether it may run the tests. Nothing tells you, and ten minutes go by. Codec watches the agents running in its panes and shows what each one is doing on its tab and in the status bar.
+
+![Coding agents in tabs, each with its logo: Claude waiting for permission to run the tests, with a clock of how long it has waited; Gemini editing a file; Codex finished](images/agents.png)
+
+Each agent shows who it is before its tab's title: its maker's logo, exactly as they supply it (Claude's Spark, the OpenAI Blossom for Codex, Gemini CLI's prompt, Cursor's cube, and those of Aider, opencode, Amp, Qwen Code, Goose and Crush). An agent Codec doesn't know gets a badge of two letters instead. Beside it, Codec's signal bars say how it's doing:
+
+- **Working**: the bars rise and fall. The status bar says what it's doing: "editing CheckoutView.swift", "running swift test", "searching for sizeChanged", "thinking", with how long the turn has taken.
+- **Waiting for you**: the tab takes on the theme's call color, its edge breathing, the bars blink like a call lamp, and a clock counts how long the agent has waited. The status bar says what it asks: "wants to run swift test", "has a question". In a pane you aren't looking at, Codec alerts you as it does for a bell: the tab, the Dock, a notification ("Claude wants to run swift test"; click it to go there) and the codec call, if sounds are on.
+- **Finished**: a check beside the logo, until you look at the pane. The status bar sums up the turn: "finished: edited 3 files, ran 2 commands, 1 failed". A turn longer than 10 seconds that finishes out of sight notifies you too.
+- **Ready**: the logo alone, while it waits for your next prompt.
+
+The tab's title names the folder too, "claude · codec", since agents often run in several projects at once. Hover the tab for what its agent is doing.
+
+### What it did, step by step (zsh)
+
+![The Commands sidebar: claude, with each file it read and edited and each command it ran under it, the last one waiting for permission](images/agent-steps.png)
+
+In the [Commands sidebar](commands-sidebar.md), an agent's command has what it did listed under it: each file it read or edited, each command it ran, each search, with a dot for how it went (green, red for a failure, pulsing while it runs, in the call color while it waits for your permission) and how long it took. Click a file it read or edited to open it in the [editor](files-and-editor.md#editor). The newest eight are shown; click the row above them for the rest. They're kept with the command, saved and brought back with the pane, and leave the list while you filter it.
+
+### Claude Code's and Codex's hooks
+
+Claude Code and Codex say exactly what they're doing through their hooks ([Claude Code's](https://code.claude.com/docs/en/hooks), [Codex's](https://learn.chatgpt.com/docs/hooks)), once they run Codec's: in Settings › Shell › Coding agents, click **Install Hooks** beside each. Codec adds its own entries to `~/.claude/settings.json` or `~/.codex/hooks.json`, keeps everything else in it, and leaves a copy of the file as it was beside it (`settings.json.before-codec`, `hooks.json.before-codec`). **Remove Hooks** takes out Codec's entries and nothing else.
+
+- Claude Code may ask you to trust a project folder before it runs any hooks there.
+- Codex runs new hooks only once you've trusted them: type `/hooks` in Codex after installing them, and trust Codec's. It asks again if they change.
+- Codex says it waits for your permission, but not when it's waited a while, as Claude Code does; and it reports a failed tool call as an ended one.
+
+The hooks run a small script Codec keeps in `~/Library/Application Support/Codec/shell-integration/agent-hook`. Outside Codec it does nothing; in a Codec pane it leaves each event in a folder only that pane reads. It never prints anything and always succeeds, so the agent carries on exactly as before. It works whatever your shell is.
+
+A permission an agent asks for counts as waiting for you only once it's gone unanswered for a moment and a half, so the ones your rules allow never flash the tab or call you.
+
+### Other agents
+
+Gemini, Aider, Goose, opencode, Amp, Crush, Qwen Code and Cursor's agent are recognized by name, and so are Claude Code and Codex before their hooks are installed. Name any other in Settings › Shell › Coding agents › Also count as agents (`devin, kiro`). Codec can only guess what these are doing from their output: working while they print, quiet when they stop. The guess is drawn in grey (a badge too; a logo is always drawn as supplied), and never alerts you, since quiet could mean thinking as well as waiting.
+
+Turn all of it off in Settings › Shell › Coding agents.
+
+The logos belong to their makers (Claude and the Claude Spark are trademarks of Anthropic, PBC, the Blossom of OpenAI, Gemini of Google, and so on). Codec shows them only to say which agent runs in a pane, and isn't affiliated with any of their makers. Where each file comes from is in `Resources/AgentLogos/NOTICE.txt`.
+
 ## When the shell exits
 
 A clean `exit` closes the pane. If the shell crashes or is killed, the pane stays, with a banner: Return restarts the shell, Esc closes the pane. Settings › Alerts › When the shell exits can always close the pane or always keep it instead.

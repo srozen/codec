@@ -375,6 +375,9 @@ struct TimelineTests {
         #expect(await waitUntil { other.isAtCommandLine })
         #expect(await run("echo 'bind: econn''refused too'", in: other))
         let secondTab = try #require(controller.model.selected)
+        // What's searched is the output each command left, kept once the prompt after it is drawn: a
+        // moment after the command is over, longer on a busy CI runner.
+        #expect(await waitUntil { [left, right, other].allSatisfy { $0.timeline.entries.last?.output != nil } })
 
         controller.findInAllPanes(nil)
         let sidebar = controller.timelineSidebar!

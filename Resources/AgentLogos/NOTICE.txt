@@ -1,0 +1,55 @@
+These logos identify the coding agent running in a pane. They belong to their owners, are included
+exactly as their owners supply them, and their use doesn't mean Codec is affiliated with, sponsored
+or endorsed by any of their makers.
+
+claude-spark.svg
+  The Claude Spark, a trademark of Anthropic, PBC. From Anthropic's press kit
+  (https://www.anthropic.com/news, "Download press kit"): Anthropic logos/Claude logos/3 Claude Spark/
+  SVG/Claude Spark - Clay.svg. Anthropic's trademark guidelines:
+  https://www.anthropic.com/legal/trademark-guidelines
+
+openai-blossom-black.svg, openai-blossom-white.svg
+  The OpenAI Blossom, a trademark of OpenAI. From OpenAI's brand guidelines
+  (https://openai.com/brand/, "Download OpenAI logos"): OpenAI-logos/SVGs/OAI_OpenAI-Blossom_Black.svg
+  and OAI_OpenAI-Blossom_White.svg. OpenAI's usage terms are on the same page.
+
+gemini-cli-icon.png
+  Gemini CLI's icon, from Google's gemini-cli repository (Apache-2.0, which grants no trademark
+  rights): https://github.com/google-gemini/gemini-cli at 84cf74b131c2fce9c57d6f7aa7fff2602149b146,
+  packages/vscode-ide-companion/assets/icon.png; the same file as https://geminicli.com/icon.png.
+  Gemini is a trademark of Google LLC.
+
+cursor-cube-dark.svg, cursor-cube-light.svg
+  The Cursor cube, a trademark of Anysphere, Inc. From Cursor's brand assets
+  (https://cursor.com/brand, "Download brand assets"): General Logos/Cube/SVG/CUBE_2D_DARK.svg and
+  CUBE_2D_LIGHT.svg.
+
+aider-icon.png
+  Aider's icon, from https://github.com/Aider-AI/aider at 5dc9490bb35f9729ef2c95d00a19ccd30c26339c,
+  aider/website/assets/icons/apple-touch-icon.png (the repository is Apache-2.0, which grants no
+  trademark rights).
+
+opencode-logo-dark.svg, opencode-logo-light.svg
+  The OpenCode logo, a trademark of Anomaly. From https://opencode.ai/brand, as kept in
+  https://github.com/anomalyco/opencode at c4e23301cb0c0769e41639ac4500f8984a7f5e2d,
+  services/site/public/brand/files/.
+
+amp-app-icon.svg
+  Amp's app icon, a trademark of Amp Frontier Corporation. From Amp's press kit
+  (https://ampcode.com/press-kit): https://ampcode.com/app-icon.svg.
+
+qwen-code-logo.svg
+  The Qwen mark, as Qwen Code uses it, from https://github.com/QwenLM/qwen-code at
+  89394b7c6abae8a4e3094c461de650891a74402a, packages/desktop/bootstrap/qwen-code-logo.svg (the
+  repository is Apache-2.0, which grants no trademark rights). Qwen is a trademark of Alibaba.
+
+goose.svg, goose-icon.svg
+  The goose logo, from https://github.com/aaif-goose/goose at
+  d7dcf763dfddd8e2fe123320fcee593c555406e6, ui/desktop/src/images/icon.icon/Assets/goose.svg and
+  ui/desktop/src/images/icon.svg. Goose is an LF Projects project; its trademark policy
+  (https://lfprojects.org/policies/) asks for written permission to use a project's logo.
+
+crush-icon.png
+  Crush's icon, a trademark of Charmbracelet, Inc., from https://github.com/charmbracelet/crush at
+  6b6bdf829a8b287ba78b0b4fc7cc80c72f933583, internal/ui/notification/crush-icon-solo.png. Crush's
+  license (FSL-1.1-MIT) grants no right to use Charm's trademarks.

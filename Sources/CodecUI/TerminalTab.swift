@@ -102,8 +102,10 @@ final class TerminalTab: ObservableObject, Identifiable {
     var toolTip: String {
         let directory = focused.session.abbreviatedDirectory
         let ports = panes.flatMap(\.session.listeningPorts)
+        let agent = AgentActivity.mostUrgent(panes.compactMap(\.session.agent))
         let lines = [customTitle == nil ? directory : "\(automaticTitle) — \(directory)",
-                     ports.isEmpty ? nil : ListeningPorts.phrase(ports, namingPrograms: true, capitalized: true)]
+                     ports.isEmpty ? nil : ListeningPorts.phrase(ports, namingPrograms: true, capitalized: true),
+                     agent.map { "\($0.name) \($0.headline)" }]
         return lines.compactMap { $0 }.joined(separator: "\n")
     }
 

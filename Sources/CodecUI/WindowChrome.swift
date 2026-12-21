@@ -210,20 +210,37 @@ private struct TabButton: View {
     var body: some View {
         let attention = tab.panes.contains { $0.session.needsAttention }
         let unseen = !selected && tab.panes.contains { $0.session.unseenOutput }
+        let agent = AgentActivity.mostUrgent(tab.panes.compactMap(\.session.agent))
+        // What an agent says it needs comes first; then any other alert; then an agent at its work.
+        let agentSpeaks = agent.map { $0.reported && ($0.status == .needsYou || $0.status == .finished) } ?? false
+        let waiting = agent.map { $0.reported && $0.status == .needsYou } ?? false
 
         HStack(spacing: 6) {
-            ZStack {
-                if attention {
-                    Circle().fill(theme.alertColor).frame(width: 6, height: 6)
-                } else if unseen {
-                    Circle().fill(theme.accentColor).frame(width: 6, height: 6)
-                } else if tab.panes.count > 1 {
-                    Image(systemName: "rectangle.split.2x1")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
+            if let agent {
+                // Who it is, then how it's doing: an alert of another kind, or what it reported. A guess
+                // shows only who.
+                HStack(spacing: 5) {
+                    AgentIdentity(agent: agent, theme: theme)
+                    if attention, !agentSpeaks {
+                        Circle().fill(theme.alertColor).frame(width: 6, height: 6)
+                    } else if agent.reported, agent.status != .ready {
+                        AgentGlyph(agent: agent, theme: theme)
+                    }
                 }
+            } else {
+                ZStack {
+                    if attention {
+                        Circle().fill(theme.alertColor).frame(width: 6, height: 6)
+                    } else if unseen {
+                        Circle().fill(theme.accentColor).frame(width: 6, height: 6)
+                    } else if tab.panes.count > 1 {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 12)
             }
-            .frame(width: 12)
 
             if renaming {
                 InlineNameEditor(initialName: tab.customTitle ?? "", placeholder: tab.automaticTitle, label: "Tab name",
@@ -239,7 +256,10 @@ private struct TabButton: View {
             }
 
             ZStack {
-                if hovering || selected {
+                if waiting, !hovering, let agent {
+                    AgentWaitClock(since: agent.since, theme: theme)
+                        .transition(.opacity)
+                } else if hovering || selected {
                     Button(action: { actions.close(tab) }) {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
@@ -255,20 +275,24 @@ private struct TabButton: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .frame(width: 20)
+            .frame(minWidth: 20)
         }
         .padding(.leading, 8)
         .padding(.trailing, 4)
         .frame(minWidth: 110, idealWidth: 190, maxWidth: 220)
         .frame(height: 28)
         .background {
-            if selected {
+            if waiting {
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(theme.callColor.opacity(selected ? 0.16 : 0.12))
+                    .glassEffect(.regular.tint(theme.callColor.opacity(0.3)), in: .rect(cornerRadius: 9))
+            } else if selected {
                 RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.clear)
                     .glassEffect(.regular.tint(theme.accentColor.opacity(0.08)), in: .rect(cornerRadius: 9))
             } else if hovering {
                 RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.06))
             }
         }
+        .overlay { if waiting { CallEdge(color: theme.callColor) } }
         .overlay(alignment: .bottom) { UsualProgressLine(tab: tab, theme: theme) }
         .contentShape(RoundedRectangle(cornerRadius: 9))
         // A middle click closes the tab, as in browsers.
@@ -287,6 +311,24 @@ private struct TabButton: View {
         .help(tab.toolTip)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// The edge of a tab whose agent is waiting for you, breathing slowly so it's seen from the corner of
+/// an eye, and still when motion is reduced.
+private struct CallEdge: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bright = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(color.opacity(reduceMotion ? 0.75 : bright ? 0.9 : 0.3), lineWidth: 1)
+            .allowsHitTesting(false)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { bright = true }
+            }
     }
 }
 

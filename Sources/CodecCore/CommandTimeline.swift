@@ -236,6 +236,8 @@ public struct TimelineEntry: Identifiable, Codable, Equatable, Sendable {
     public var portConflict: PortConflict?
     /// Its output, when it's folded: one row stands in for it in the terminal, at `block.output`.
     public var fold: CommandFold?
+    /// It ran a coding agent, which reported these tool calls, oldest first; nil for anything else.
+    public var agentSteps: [AgentStep]?
 
     public init(id: Int, command: String, screenCommand: String? = nil, directory: String, started: Date,
                 block: CommandBlocks.Block?) {
@@ -319,9 +321,50 @@ public struct CommandTimeline: Codable, Equatable, Sendable {
         entries[index].fullScreen = true
     }
 
+    /// The tool calls kept for one command; older ones go first.
+    public static let agentStepLimit = 500
+
+    /// The running command is a coding agent, which reported a tool call starting, ending, or waiting
+    /// for permission. Returns whether anything changed.
+    @discardableResult
+    public mutating func recordAgentStep(_ kind: AgentEvent.Kind, at date: Date = Date()) -> Bool {
+        guard let index = entries.indices.last, entries[index].isRunning else { return false }
+        var steps = entries[index].agentSteps ?? []
+        /// The newest step for this tool that's still going.
+        func open(_ tool: AgentTool?) -> Int? {
+            steps.lastIndex { step in
+                (step.outcome == .running || step.outcome == .waiting) && (tool.map { step.tool == $0 } ?? true)
+            }
+        }
+        switch kind {
+        case .toolStarted(let tool):
+            steps.append(AgentStep(tool, started: date))
+            if steps.count > Self.agentStepLimit { steps.removeFirst(steps.count - Self.agentStepLimit) }
+        case .toolFinished(let tool, let failed):
+            guard let step = open(tool) else { return false }
+            steps[step].outcome = failed ? .failed : .succeeded
+            steps[step].duration = date.timeIntervalSince(steps[step].started)
+        case .permissionRequested(let tool):
+            guard let step = open(tool) ?? open(nil), steps[step].outcome != .waiting else { return false }
+            steps[step].outcome = .waiting
+        default:
+            return false
+        }
+        entries[index].agentSteps = steps
+        return true
+    }
+
     /// The running command finished.
     public mutating func finish(exitCode: Int32, duration: TimeInterval, output: CapturedOutput?) {
         guard let index = entries.indices.last, entries[index].isRunning else { return }
+        // Tools still going when the agent ended didn't finish.
+        if let steps = entries[index].agentSteps {
+            entries[index].agentSteps = steps.map { step in
+                var step = step
+                if step.outcome == .running || step.outcome == .waiting { step.outcome = .stopped }
+                return step
+            }
+        }
         entries[index].exitCode = exitCode
         entries[index].duration = duration
         entries[index].output = output

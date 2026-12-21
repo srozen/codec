@@ -83,6 +83,17 @@ public struct AttentionPolicy: Sendable, Equatable {
         return backgroundAttention
     }
 
+    /// A coding agent needs the user, or finished its turn, in a pane they may not be looking at. Only
+    /// what its hooks reported: a guess from its output never alerts.
+    public func reactionToAgent(_ change: AgentActivity.Change, paneInFront: Bool) -> Reaction {
+        guard !paneInFront else { return .none }
+        switch change {
+        case .permissionPending: return .none
+        case .needsYou: return backgroundAttention
+        case .finished(let duration): return (duration ?? 0) >= longCommandThreshold ? backgroundAttention : .none
+        }
+    }
+
     private var backgroundAttention: Reaction {
         notifyInBackground
             ? Reaction(markForAttention: true, notify: true, sound: .call)

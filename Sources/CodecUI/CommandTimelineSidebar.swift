@@ -44,6 +44,13 @@ final class PaneTimeline: ObservableObject {
         value.setOutput(output, of: id)
     }
 
+    /// A tool call of the coding agent the running command is.
+    func recordAgentStep(_ kind: AgentEvent.Kind, at date: Date = Date()) {
+        var changed = value
+        guard changed.recordAgentStep(kind, at: date) else { return }
+        value = changed
+    }
+
     func setFold(_ fold: CommandFold?, of id: Int) {
         guard value.entry(id: id)?.fold != fold else { return }
         value.setFold(fold, of: id)
@@ -160,6 +167,21 @@ final class CommandTimelineSidebar: NSView {
     var handlingKeyPress: () -> Bool = { NSApp.currentEvent?.type == .keyDown }
     /// Set while the list puts the selection back after reloading, which isn't the user moving it.
     private var restoringSelection = false
+    /// An agent's newest tool calls are listed under its command; older ones on asking.
+    static let recentSteps = 8
+    /// The commands whose every tool call is listed, by pane and command.
+    private var allStepsShown: Set<String> = []
+
+    private func stepsKey(_ id: Int, in pane: Pane) -> String { "\(ObjectIdentifier(pane).hashValue)-\(id)" }
+
+    /// The rows for an agent's tool calls under its command: the newest few, and a row standing for the
+    /// rest. Not while filtering, which is about what commands printed.
+    private func stepRows(of entry: TimelineEntry, in pane: Pane) -> [Row] {
+        guard let steps = entry.agentSteps, !steps.isEmpty, filter.query.isEmpty, !filter.failedOnly else { return [] }
+        let hidden = allStepsShown.contains(stepsKey(entry.id, in: pane)) ? 0 : max(steps.count - Self.recentSteps, 0)
+        return (hidden > 0 ? [.earlierSteps(hidden, entryID: entry.id)] : [])
+            + steps.dropFirst(hidden).map { .step($0, entryID: entry.id) }
+    }
 
     enum Row: Equatable {
         /// Where the commands below ran, and with what Python environment and tool versions.
@@ -167,6 +189,10 @@ final class CommandTimelineSidebar: NSView {
         /// In All Panes, the pane the commands below ran in: where it is, and its folder now.
         case pane(String, directory: String)
         case entry(TimelineEntry)
+        /// A tool call the coding agent above it made, the command's `entryID`.
+        case step(AgentStep, entryID: Int)
+        /// How many older tool calls of that command are folded away, to show at a click.
+        case earlierSteps(Int, entryID: Int)
 
         var entry: TimelineEntry? {
             if case .entry(let entry) = self { return entry }
@@ -429,6 +455,9 @@ final class CommandTimelineSidebar: NSView {
                     }
                     rows.append(.entry(entry))
                     panes.append(pane)
+                    let steps = stepRows(of: entry, in: pane)
+                    rows += steps
+                    panes += Array(repeating: pane, count: steps.count)
                 }
             }
         case .all:
@@ -443,6 +472,9 @@ final class CommandTimelineSidebar: NSView {
                 for entry in entries {
                     rows.append(.entry(entry))
                     panes.append(place.pane)
+                    let steps = stepRows(of: entry, in: place.pane)
+                    rows += steps
+                    panes += Array(repeating: place.pane, count: steps.count)
                 }
             }
         }
@@ -522,6 +554,10 @@ final class CommandTimelineSidebar: NSView {
                                                    theme: theme)
         case .pane(let title, let directory):
             (view as? TimelinePaneCell)?.show(title, directory: (directory as NSString).abbreviatingWithTildeInPath)
+        case .step(let step, _):
+            (view as? TimelineStepCell)?.show(step, theme: theme)
+        case .earlierSteps(let count, _):
+            (view as? TimelineStepCell)?.showEarlier(count)
         case .entry(let entry):
             guard let cell = view as? TimelineCell else { return }
             let pane = rowPanes[row]
@@ -554,8 +590,25 @@ final class CommandTimelineSidebar: NSView {
     /// A click goes to the command in the terminal, or shows its output when it's no longer there.
     @objc private func clicked() {
         let row = table.clickedRow
+        if rows.indices.contains(row), let pane = pane(at: row) {
+            switch rows[row] {
+            case .step(let step, _):
+                return open(step, from: pane)
+            case .earlierSteps(_, let id):
+                allStepsShown.insert(stepsKey(id, in: pane))
+                return reload()
+            default:
+                break
+            }
+        }
         guard let entry = entry(at: row), let pane = pane(at: row), NSApp.currentEvent?.clickCount ?? 1 == 1 else { return }
         if !go(to: entry, in: pane) { showOutput(of: entry, in: pane, row: row) }
+    }
+
+    /// A file the agent edited or read opens in the editor.
+    func open(_ step: AgentStep, from pane: Pane) {
+        guard let path = step.path, FileManager.default.fileExists(atPath: path) else { return }
+        pane.host?.openFile(URL(fileURLWithPath: path), from: pane)
     }
 
     @objc private func doubleClicked() {
@@ -729,6 +782,8 @@ extension CommandTimelineSidebar: NSTableViewDataSource, NSTableViewDelegate {
             view = tableView.makeView(withIdentifier: TimelinePaneCell.identifier, owner: nil) ?? TimelinePaneCell()
         case .entry:
             view = tableView.makeView(withIdentifier: TimelineCell.identifier, owner: nil) ?? TimelineCell()
+        case .step, .earlierSteps:
+            view = tableView.makeView(withIdentifier: TimelineStepCell.identifier, owner: nil) ?? TimelineStepCell()
         }
         configure(view, at: row)
         return view
@@ -744,6 +799,7 @@ extension CommandTimelineSidebar: NSTableViewDataSource, NSTableViewDelegate {
         switch rows[row] {
         case .directory: return 22
         case .pane: return 26
+        case .step, .earlierSteps: return TimelineStepCell.height
         case .entry(let entry):
             // A command that found its port taken says by whom, on up to two lines, over Go to Pane.
             guard let conflict = pane(at: row)?.portConflictStatus(of: entry) else { return TimelineCell.height }
@@ -753,6 +809,12 @@ extension CommandTimelineSidebar: NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         rows[row].entry != nil
+    }
+
+    /// Which of the agent's steps under its command a row is, for tests.
+    func step(at row: Int) -> AgentStep? {
+        guard rows.indices.contains(row), case .step(let step, _) = rows[row] else { return nil }
+        return step
     }
 
     /// Moving through the list with the arrow keys goes to each command in turn. Only then: a key typed in
@@ -1087,6 +1149,124 @@ final class TimelinePaneCell: NSTableCellView {
 
     /// What the heading shows, for tests.
     var shown: (title: String, directory: String) { (label.stringValue, folder.stringValue) }
+}
+
+/// One tool call of a coding agent, under its command: a dot for how it went (green, red, the call
+/// color while it waits for permission, pulsing while it runs), the tool, what it worked on, how long
+/// it took. Or the row that stands for the older ones.
+final class TimelineStepCell: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("TimelineStepCell")
+    static let height: CGFloat = 20
+
+    private let rail = NSView()
+    private let dot = NSView()
+    private let tool = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "")
+    private let duration = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        rail.wantsLayer = true
+        rail.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 2.5
+        tool.font = .monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+        tool.textColor = .labelColor
+        detail.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        detail.textColor = .secondaryLabelColor
+        detail.lineBreakMode = .byTruncatingMiddle
+        duration.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        duration.textColor = .tertiaryLabelColor
+        for view in [rail, dot, tool, detail, duration] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        tool.setContentHuggingPriority(.required, for: .horizontal)
+        tool.setContentCompressionResistancePriority(.required, for: .horizontal)
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        duration.setContentCompressionResistancePriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            // A rail down from the command's own dot, so its steps read as its own.
+            rail.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            rail.widthAnchor.constraint(equalToConstant: 1),
+            rail.topAnchor.constraint(equalTo: topAnchor),
+            rail.bottomAnchor.constraint(equalTo: bottomAnchor),
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 21),
+            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 5),
+            dot.heightAnchor.constraint(equalToConstant: 5),
+            tool.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            tool.centerYAnchor.constraint(equalTo: centerYAnchor),
+            detail.leadingAnchor.constraint(equalTo: tool.trailingAnchor, constant: 6),
+            detail.firstBaselineAnchor.constraint(equalTo: tool.firstBaselineAnchor),
+            duration.leadingAnchor.constraint(greaterThanOrEqualTo: detail.trailingAnchor, constant: 6),
+            duration.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            duration.firstBaselineAnchor.constraint(equalTo: tool.firstBaselineAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func show(_ step: AgentStep, theme: CodecTheme) {
+        dot.isHidden = false
+        tool.stringValue = step.displayName
+        tool.textColor = .labelColor
+        detail.stringValue = step.detail ?? ""
+        detail.textColor = .secondaryLabelColor
+        // Where the time it took goes: that it's waiting for you, in the call color.
+        duration.stringValue = step.outcome == .waiting ? "needs you" : step.duration.map { Formatting.duration($0) } ?? ""
+        duration.textColor = step.outcome == .waiting ? theme.call : .tertiaryLabelColor
+        let color: NSColor = switch step.outcome {
+        case .running: theme.accent
+        case .succeeded: theme.ansi[2]
+        case .failed: theme.alert
+        case .waiting: theme.call
+        case .stopped: .tertiaryLabelColor
+        }
+        dot.layer?.backgroundColor = color.cgColor
+        if step.outcome == .running || step.outcome == .waiting {
+            if dot.layer?.animation(forKey: "pulse") == nil {
+                let pulse = CABasicAnimation(keyPath: "opacity")
+                pulse.fromValue = 1
+                pulse.toValue = 0.25
+                pulse.duration = 0.8
+                pulse.autoreverses = true
+                pulse.repeatCount = .infinity
+                dot.layer?.add(pulse, forKey: "pulse")
+            }
+        } else {
+            dot.layer?.removeAnimation(forKey: "pulse")
+        }
+        let opens = step.path != nil ? " Click to open it." : ""
+        toolTip = [step.displayName, step.path ?? step.detail].compactMap { $0 }.joined(separator: " ") + opens
+        let how = switch step.outcome {
+        case .running: "running"
+        case .succeeded: "done"
+        case .failed: "failed"
+        case .waiting: "waiting for permission"
+        case .stopped: "stopped"
+        }
+        setAccessibilityLabel("\(step.displayName) \(step.detail ?? ""), \(how)")
+    }
+
+    func showEarlier(_ count: Int) {
+        dot.isHidden = true
+        dot.layer?.removeAnimation(forKey: "pulse")
+        tool.stringValue = ""
+        detail.stringValue = "\(count) earlier step\(count == 1 ? "" : "s")"
+        detail.textColor = .tertiaryLabelColor
+        duration.stringValue = ""
+        duration.textColor = .tertiaryLabelColor
+        toolTip = "Show them all"
+        setAccessibilityLabel("\(count) earlier steps. Show them all")
+    }
+
+    /// What the row shows, for tests.
+    var shown: (tool: String, detail: String, duration: String) { (tool.stringValue, detail.stringValue, duration.stringValue) }
 }
 
 /// A thin line filled to a fraction, on a faint track of the same color.
